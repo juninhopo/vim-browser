@@ -1754,8 +1754,8 @@
           gap: 10px;
           height: 28px;
           padding: 0 10px;
-          background: rgba(15, 17, 23, 0.97);
-          border-top: 1px solid #2b303b;
+          background: rgba(13, 17, 26, 0.97);
+          border-top: 1px solid #1e2636;
           user-select: none;
         }
         .mode {
@@ -1767,15 +1767,15 @@
           line-height: 1;
           flex-shrink: 0;
         }
-        .mode[data-mode="NORMAL"] { background: #1d4ed8; color: #eff6ff; }
+        .mode[data-mode="NORMAL"] { background: #059669; color: #ecfdf5; }
         .mode[data-mode="INSERT"] { background: #b45309; color: #fffbeb; }
-        .mode[data-mode="COMMAND"] { background: #6d28d9; color: #f5f3ff; }
-        .mode[data-mode="HINTS"] { background: #047857; color: #ecfdf5; }
+        .mode[data-mode="COMMAND"] { background: #0284c7; color: #f0f9ff; }
+        .mode[data-mode="HINTS"] { background: #10b981; color: #052e16; }
         .mode[data-mode="FIND"] { background: #0e7490; color: #ecfeff; }
         .mode[data-mode="VISUAL"] { background: #be185d; color: #fdf2f8; }
         .tab-count {
           display: none;
-          color: #93c5fd;
+          color: #34d399;
           font-size: 11px;
           font-weight: 600;
           flex-shrink: 0;
@@ -1786,7 +1786,7 @@
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          color: #9ca3af;
+          color: #94a3b8;
         }
         .cmd-wrap {
           display: none;
@@ -1796,11 +1796,11 @@
           min-width: 0;
         }
         .cmd-prefix {
-          color: #a78bfa;
+          color: #34d399;
           font-weight: 700;
         }
         .cmd-prefix[data-mode="FIND"] {
-          color: #22d3ee;
+          color: #38bdf8;
         }
         .cmd-input {
           flex: 1;
@@ -1847,12 +1847,12 @@
           pointer-events: auto;
           position: fixed;
           right: 14px;
-          bottom: 62px;
+          bottom: 42px;
           width: 450px;
           max-height: 75vh;
           overflow-y: auto;
-          background: rgba(15, 17, 23, 0.97);
-          border: 1px solid #303644;
+          background: rgba(13, 17, 26, 0.97);
+          border: 1px solid #233044;
           border-radius: 8px;
           padding: 14px 16px;
           color: #e5e7eb;
@@ -1862,7 +1862,7 @@
           margin: 0 0 10px 0;
           font-size: 12px;
           font-weight: 700;
-          color: #93c5fd;
+          color: #34d399;
           letter-spacing: 0.05em;
         }
         .help table {
@@ -1877,7 +1877,7 @@
         }
         .help td:first-child {
           width: 124px;
-          color: #fbbf24;
+          color: #38bdf8;
           font-weight: 600;
           white-space: nowrap;
         }

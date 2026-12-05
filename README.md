@@ -105,3 +105,11 @@ cargo run -- https://news.ycombinator.com
 - [x] **Phase 2** — Prefix-free hints for links + native image open & real bitmap clipboard copy
 - [x] **Phase 3** — Native multi-tab manager, vertical Vim sidebar, in-page `/` find, `VISUAL` mode, System Monitor (`:stats`)
 - [ ] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)
+- [ ] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy omnibar autocomplete, Chrome import)
+- [ ] **Phase 6** — Daily-Driver Browser Essentials
+  - Downloads manager (`:downloads`, save images/files with progress & folder picker)
+  - Session persistence & restore on restart, pinned tabs, and tab groups / workspaces
+  - Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`) & Reader mode
+  - Audio indicator & mute per tab, private / incognito windows, multiple profiles
+  - Custom config file (`~/.config/vim-browser/config.toml` for keybindings, search bangs, homepage) & native macOS `.app` bundle
+- [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)
