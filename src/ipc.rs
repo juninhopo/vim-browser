@@ -1,0 +1,185 @@
+use std::borrow::Cow;
+use std::io::Read;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+
+const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+const USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+/// Messages sent from the injected JS runtime to the Rust host via `window.ipc.postMessage`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum IpcMessage {
+    Ready,
+    Navigate { url: String },
+    CopyText { text: String },
+    CopyImage { url: String, referer: Option<String> },
+    CopyImageBase64 { data_url: String },
+    UpdateMeta { title: String, url: String },
+    NewTab {
+        url: Option<String>,
+        #[serde(default)]
+        open_cmd: bool,
+    },
+    CloseTab,
+    CloseTabAt { index: usize },
+    ReopenTab,
+    NextTab,
+    PrevTab,
+    SwitchTab { index: usize },
+    MoveTab { from: usize, to: usize },
+    FocusSidebar,
+    FocusPage,
+    ToggleSidebar,
+    OpenDashboard,
+    RequestStats,
+    Reload,
+    GoBack,
+    GoForward,
+    Quit,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TabSummary {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TabsSnapshot {
+    pub active: usize,
+    pub tabs: Vec<TabSummary>,
+}
+
+/// Converts user input from `:open` into a navigable URL.
+/// - Keeps explicit schemes (`http://`, `https://`, `file://`, `about:`).
+/// - Treats host-like inputs (`example.com`, `localhost:3000`, `127.0.0.1:8080`) as URLs.
+/// - Falls back to a DuckDuckGo search query for everything else.
+pub fn normalize_target(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "https://duckduckgo.com".to_string();
+    }
+
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("file://")
+        || trimmed.starts_with("about:")
+    {
+        return trimmed.to_string();
+    }
+
+    let has_whitespace = trimmed.chars().any(char::is_whitespace);
+    let is_localhost = trimmed == "localhost"
+        || trimmed.starts_with("localhost:")
+        || trimmed.starts_with("localhost/");
+    let looks_like_domain = !has_whitespace && trimmed.contains('.');
+
+    if is_localhost {
+        return format!("http://{trimmed}");
+    }
+
+    if looks_like_domain {
+        return format!("https://{trimmed}");
+    }
+
+    format!("https://duckduckgo.com/?q={}", url_encode(trimmed))
+}
+
+fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+/// Copies UTF-8 text to the system clipboard.
+pub fn copy_text(text: &str) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard
+        .set_text(text.to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// Downloads an image from an HTTP(S) URL, decodes it, and copies the bitmap to the system clipboard.
+/// Returns `(width, height)` on success.
+pub fn copy_image_from_url(url: &str, referer: Option<&str>) -> Result<(usize, usize), String> {
+    let mut req = ureq::get(url).header("User-Agent", USER_AGENT);
+    if let Some(ref_url) = referer {
+        if !ref_url.is_empty() {
+            req = req.header("Referer", ref_url);
+        }
+    }
+
+    let resp = req.call().map_err(|e| format!("download failed: {e}"))?;
+    let mut bytes = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read failed: {e}"))?;
+
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("image exceeds 25 MB limit".to_string());
+    }
+
+    copy_image_bytes(&bytes)
+}
+
+/// Decodes a `data:image/...;base64,...` URI and copies the bitmap to the system clipboard.
+/// Returns `(width, height)` on success.
+pub fn copy_image_from_data_url(data_url: &str) -> Result<(usize, usize), String> {
+    let (_, encoded) = data_url
+        .split_once(",")
+        .ok_or_else(|| "invalid data URL".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|e| format!("base64 decode failed: {e}"))?;
+    copy_image_bytes(&bytes)
+}
+
+fn copy_image_bytes(bytes: &[u8]) -> Result<(usize, usize), String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("unsupported or corrupt image: {e}"))?;
+    let rgba = img.to_rgba8();
+    let (width, height) = (rgba.width() as usize, rgba.height() as usize);
+
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: Cow::Owned(rgba.into_raw()),
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok((width, height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_target;
+
+    #[test]
+    fn normalizes_urls_and_queries() {
+        assert_eq!(normalize_target("https://rust-lang.org"), "https://rust-lang.org");
+        assert_eq!(normalize_target("github.com/rust-lang"), "https://github.com/rust-lang");
+        assert_eq!(normalize_target("localhost:3000"), "http://localhost:3000");
+        assert_eq!(
+            normalize_target("rust wry webview"),
+            "https://duckduckgo.com/?q=rust+wry+webview"
+        );
+    }
+}

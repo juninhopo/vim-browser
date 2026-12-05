@@ -1,7 +1,107 @@
-# vim-browser
+<p align="center">
+  <img src="assets/icon.png" alt="vim-browser icon" width="128" height="128" />
+</p>
 
-A web browser built entirely around Vim mode: modal, keyboard-first navigation.
+<h1 align="center">vim-browser</h1>
 
-## Status
+<p align="center">
+  <strong>A native macOS web browser built from the ground up around Vim mode.</strong><br/>
+  No extension sandbox limits. Keyboard-first navigation, real image clipboard copy, vertical Vim tabs, and live per-tab RAM/CPU monitoring.
+</p>
 
-Just started. Nothing to run yet.
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-tao%20%2B%20wry-orange?style=flat-square" alt="Rust tao + wry" />
+  <img src="https://img.shields.io/badge/Platform-macOS-black?style=flat-square" alt="macOS" />
+  <img src="https://img.shields.io/badge/Mode-100%25%20Keyboard-10b981?style=flat-square" alt="Keyboard-first" />
+</p>
+
+---
+
+## Why vim-browser?
+
+Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocked image copy, hijacked shortcuts, ad iframes stealing focus, and mouse-only DevTools.
+
+`vim-browser` owns the whole stack (Rust + native WKWebView):
+
+- **Full Vim Modal Engine** — `NORMAL`, `INSERT`, `COMMAND`, `HINTS`, `FIND`, and `VISUAL` modes with an isolated Shadow DOM HUD and subframe key bridging.
+- **Native Image Actions** — Hint any image (`<img>`, `<svg>`, or CSS `background-image`) to copy the **real bitmap** straight to the macOS clipboard via Rust, or open it directly.
+- **Paty-Style Vertical Tab Sidebar** — Dedicated side-by-side WebView (`Ctrl+h` / `Ctrl+l`) with Vim navigation, live `/` filtering, and `Shift+j` / `Shift+k` tab reordering.
+- **Built-in System Monitor** — Press `gm` or run `:stats` to inspect live RAM (RSS) and CPU usage per tab and kill heavy tabs on the spot.
+
+---
+
+## Quick Start
+
+```bash
+cargo run
+# or open a URL / search query directly
+cargo run -- https://news.ycombinator.com
+```
+
+---
+
+## Keybindings
+
+### Hints & Media
+
+| Key | Action |
+| --- | --- |
+| `f` | Hint click (links, buttons, inputs) |
+| `F` | Hint open link in a new tab |
+| `yi` | Hint **copy image** (real bitmap to macOS clipboard) |
+| `I` / `gI` | Hint **open image** directly |
+| `yI` | Hint copy image URL |
+| `yl` | Hint copy link URL |
+
+### Tabs & Left Sidebar
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+h` | Focus left tab sidebar |
+| `Ctrl+l` | Return focus from sidebar to page |
+| `Ctrl+b` / `:sb` | Toggle left sidebar visibility |
+| `t` / `Cmd+t` | Open new tab (pre-focuses `:open `) |
+| `x` / `Cmd+w` | Close current tab |
+| `X` / `Cmd+Shift+t` | Reopen last closed tab |
+| `J` / `gT` | Previous tab (in page) |
+| `K` / `gt` | Next tab (`2gt` jumps to tab 2; `Cmd+1..9` also works) |
+| `gm` / `:stats` | Open live System Monitor (RAM/CPU per tab) |
+
+**Inside the Left Sidebar (`Ctrl+h`):** `j`/`k` navigate · `J`/`K` reorder tabs · `gg`/`G` top/bottom · `/` filter tabs · `x`/`d` close · `t` new tab · `Enter`/`l`/`Ctrl+l` jump to page.
+
+### Find & Visual Mode
+
+| Key | Action |
+| --- | --- |
+| `/` / `Cmd+f` | Find in page with live highlights & match counter |
+| `n` / `N` | Next / previous match (`Esc` clears highlights) |
+| `v` / `V` | Enter `VISUAL` / `V-LINE` mode (anchors on search match or visible text) |
+| `h`/`j`/`k`/`l`/`w`/`b`/`0`/`$` | Extend selection in `VISUAL` mode (supports counts) |
+| `o` | Swap selection anchor/focus in `VISUAL` mode |
+| `y` | Yank selection to clipboard |
+
+### Navigation, Scroll & Commands
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` / `h` / `l` | Scroll (supports counts, e.g. `5j`) |
+| `d` / `u` (`Ctrl+d` / `Ctrl+u`) | Half-page down / up |
+| `gg` / `G` | Scroll to top / bottom |
+| `H` / `Ctrl+o` / `Cmd+[` | History back |
+| `L` / `Ctrl+i` / `Cmd+]` | History forward |
+| `r` | Reload page |
+| `o` / `O` | Open URL or search / edit current URL |
+| `:` | Command bar (`:open`, `:stats`, `:sb`, `:tabnew`, `:reload`, `:yank`, `:q`) |
+| `yy` | Copy current page URL |
+| `gi` | Focus first visible text input (`INSERT` mode) |
+| `Esc` | Cancel / return to `NORMAL` mode |
+| `?` | Toggle keybindings help overlay |
+
+---
+
+## Roadmap
+
+- [x] **Phase 1** — Core Vim modal engine, Shadow DOM HUD, command bar, Rust ↔ JS IPC
+- [x] **Phase 2** — Prefix-free hints for links + native image open & real bitmap clipboard copy
+- [x] **Phase 3** — Native multi-tab manager, vertical Vim sidebar, in-page `/` find, `VISUAL` mode, System Monitor (`:stats`)
+- [ ] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)

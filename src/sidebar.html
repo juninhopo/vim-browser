@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>vim-browser sidebar</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background: #111319;
+      color: #d1d5db;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      border-right: 1px solid #222633;
+      transition: border-color 120ms ease;
+    }
+    .app.focused {
+      border-right-color: #3b82f6;
+      background: #131620;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 10px 8px 12px;
+      border-bottom: 1px solid #1d212d;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #9ca3af;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #374151;
+    }
+    .app.focused .dot {
+      background: #3b82f6;
+      box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+    }
+    .app.focused .brand {
+      color: #93c5fd;
+    }
+    .count {
+      font-size: 11px;
+      color: #6b7280;
+    }
+    .filter-wrap {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      margin: 8px 8px 2px 8px;
+      padding: 5px 8px;
+      background: #0b0d12;
+      border: 1px solid #2d3548;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+    .filter-wrap.open {
+      display: flex;
+    }
+    .filter-prefix {
+      color: #22d3ee;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .filter-input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #f3f4f6;
+      font-size: 12px;
+    }
+    .list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .list::-webkit-scrollbar {
+      width: 4px;
+    }
+    .list::-webkit-scrollbar-thumb {
+      background: #272c3a;
+      border-radius: 2px;
+    }
+    .tab {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.02);
+      cursor: pointer;
+      min-height: 36px;
+      transition: background 90ms ease, border-color 90ms ease;
+    }
+    .tab:hover {
+      background: rgba(255, 255, 255, 0.055);
+    }
+    .tab.active {
+      background: #1c2230;
+      border-color: #2e374b;
+      color: #f9fafb;
+    }
+    .app.focused .tab.cursor {
+      border-color: #3b82f6;
+      background: rgba(37, 99, 235, 0.18);
+      color: #ffffff;
+    }
+    .idx {
+      font-size: 10px;
+      color: #6b7280;
+      width: 14px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .tab.active .idx,
+    .app.focused .tab.cursor .idx {
+      color: #93c5fd;
+    }
+    .favicon {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      background: #1f2432;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-size: 10px;
+      font-weight: 700;
+      color: #9ca3af;
+    }
+    .favicon img {
+      width: 16px;
+      height: 16px;
+      object-fit: contain;
+      display: block;
+    }
+    .meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .title {
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.25;
+    }
+    .host {
+      font-size: 10px;
+      color: #6b7280;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.2;
+    }
+    .close-btn {
+      opacity: 0;
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .tab:hover .close-btn,
+    .app.focused .tab.cursor .close-btn {
+      opacity: 1;
+    }
+    .close-btn:hover {
+      background: rgba(248, 113, 113, 0.16);
+      color: #f87171;
+    }
+    .new-tab {
+      margin: 4px 8px 8px 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px dashed #262c3b;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .new-tab:hover {
+      background: rgba(255, 255, 255, 0.04);
+      color: #f3f4f6;
+      border-color: #3b445b;
+    }
+    .footer {
+      padding: 6px 10px;
+      border-top: 1px solid #1d212d;
+      font-size: 10px;
+      color: #6b7280;
+      display: flex;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .footer kbd {
+      color: #9ca3af;
+      font-family: inherit;
+    }
+    .empty {
+      padding: 14px 8px;
+      text-align: center;
+      font-size: 11px;
+      color: #6b7280;
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="header">
+      <span class="brand"><span class="dot"></span>TABS</span>
+      <span class="count" id="count">0</span>
+    </div>
+    <div class="filter-wrap" id="filterWrap">
+      <span class="filter-prefix">/</span>
+      <input class="filter-input" id="filterInput" type="text" placeholder="Filter tabs..." spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="list" id="list"></div>
+    <button class="new-tab" id="newTabBtn" type="button">+ New Tab (t)</button>
+    <div class="footer">
+      <span><kbd>j/k</kbd> nav · <kbd>J/K</kbd> move · <kbd>x</kbd> close</span>
+      <span><kbd>^L</kbd> page</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const appEl = document.getElementById("app");
+      const countEl = document.getElementById("count");
+      const listEl = document.getElementById("list");
+      const filterWrap = document.getElementById("filterWrap");
+      const filterInput = document.getElementById("filterInput");
+      const newTabBtn = document.getElementById("newTabBtn");
+
+      const state = {
+        tabs: [],
+        active: 0,
+        cursor: 0,
+        focused: false,
+        filtering: false,
+        filterText: "",
+        pendingG: false,
+        pendingGTimer: null,
+        movingCursor: false,
+      };
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify(payload));
+          }
+        } catch (_) {}
+      }
+
+      function hostOf(url) {
+        try {
+          return new URL(url).hostname.replace(/^www\./, "");
+        } catch (_) {
+          return url || "";
+        }
+      }
+
+      function filteredIndices() {
+        const q = state.filterText.trim().toLowerCase();
+        const res = [];
+        for (let i = 0; i < state.tabs.length; i++) {
+          const t = state.tabs[i];
+          if (!q || (t.title || "").toLowerCase().includes(q) || (t.url || "").toLowerCase().includes(q)) {
+            res.push(i);
+          }
+        }
+        return res;
+      }
+
+      function clampCursor() {
+        const indices = filteredIndices();
+        if (indices.length === 0) {
+          state.cursor = 0;
+          return indices;
+        }
+        if (!indices.includes(state.cursor)) {
+          state.cursor = indices.includes(state.active) ? state.active : indices[0];
+        }
+        return indices;
+      }
+
+      function render() {
+        appEl.classList.toggle("focused", state.focused);
+        countEl.textContent = String(state.tabs.length);
+        const indices = clampCursor();
+
+        listEl.innerHTML = "";
+        if (indices.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No matching tabs";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        for (const realIdx of indices) {
+          const tab = state.tabs[realIdx];
+          const host = hostOf(tab.url);
+          const cleanTitle = (tab.title || host || "New Tab").replace(/\s+—\s+vim-browser$/, "");
+
+          const row = document.createElement("div");
+          row.className = "tab";
+          if (realIdx === state.active) row.classList.add("active");
+          if (realIdx === state.cursor) row.classList.add("cursor");
+
+          const idxSpan = document.createElement("span");
+          idxSpan.className = "idx";
+          idxSpan.textContent = String(realIdx + 1);
+
+          const fav = document.createElement("span");
+          fav.className = "favicon";
+          if (host && (tab.url || "").startsWith("http")) {
+            const img = document.createElement("img");
+            img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
+            img.onerror = () => {
+              fav.textContent = (host[0] || "•").toUpperCase();
+            };
+            fav.appendChild(img);
+          } else {
+            fav.textContent = (cleanTitle[0] || "•").toUpperCase();
+          }
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const titleEl = document.createElement("div");
+          titleEl.className = "title";
+          titleEl.textContent = cleanTitle;
+          const hostEl = document.createElement("div");
+          hostEl.className = "host";
+          hostEl.textContent = host;
+          meta.appendChild(titleEl);
+          meta.appendChild(hostEl);
+
+          const closeBtn = document.createElement("button");
+          closeBtn.className = "close-btn";
+          closeBtn.type = "button";
+          closeBtn.textContent = "×";
+          closeBtn.title = "Close tab (x)";
+          closeBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            ipcSend({ type: "close_tab_at", index: realIdx });
+          });
+
+          row.appendChild(idxSpan);
+          row.appendChild(fav);
+          row.appendChild(meta);
+          row.appendChild(closeBtn);
+
+          row.addEventListener("click", () => {
+            state.cursor = realIdx;
+            ipcSend({ type: "switch_tab", index: realIdx });
+            ipcSend({ type: "focus_page" });
+          });
+
+          listEl.appendChild(row);
+          if (realIdx === state.cursor) {
+            row.scrollIntoView({ block: "nearest" });
+          }
+        }
+      }
+
+      function moveCursor(delta) {
+        const indices = clampCursor();
+        if (indices.length === 0) return;
+        const pos = indices.indexOf(state.cursor);
+        const nextPos = (pos + delta + indices.length) % indices.length;
+        state.cursor = indices[nextPos];
+        render();
+      }
+
+      function openFilter() {
+        state.filtering = true;
+        filterWrap.classList.add("open");
+        filterInput.value = state.filterText;
+        filterInput.focus();
+      }
+
+      function closeFilter(clear) {
+        state.filtering = false;
+        if (clear) {
+          state.filterText = "";
+          filterInput.value = "";
+        }
+        filterWrap.classList.remove("open");
+        filterInput.blur();
+        render();
+      }
+
+      function activateCursorAndFocusPage() {
+        const indices = clampCursor();
+        if (indices.length > 0 && state.cursor !== state.active) {
+          ipcSend({ type: "switch_tab", index: state.cursor });
+        }
+        closeFilter(true);
+        ipcSend({ type: "focus_page" });
+      }
+
+      filterInput.addEventListener("input", () => {
+        state.filterText = filterInput.value;
+        const indices = filteredIndices();
+        if (indices.length > 0) state.cursor = indices[0];
+        render();
+      });
+
+      filterInput.addEventListener("keydown", (e) => {
+        e.stopImmediatePropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeFilter(true);
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          activateCursorAndFocusPage();
+          return;
+        }
+        if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+          e.preventDefault();
+          moveCursor(1);
+          return;
+        }
+        if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+          e.preventDefault();
+          moveCursor(-1);
+        }
+      });
+
+      newTabBtn.addEventListener("click", () => {
+        ipcSend({ type: "new_tab", url: null, open_cmd: true });
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (state.filtering) return;
+
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "l" || e.key === "L") {
+            e.preventDefault();
+            ipcSend({ type: "focus_page" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "t" && !e.shiftKey) {
+            e.preventDefault();
+            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            return;
+          }
+          if (e.key === "T" && e.shiftKey) {
+            e.preventDefault();
+            ipcSend({ type: "reopen_tab" });
+            return;
+          }
+          if (e.key === "w") {
+            e.preventDefault();
+            ipcSend({ type: "close_tab_at", index: state.cursor });
+            return;
+          }
+          if (/^[1-9]$/.test(e.key)) {
+            e.preventDefault();
+            ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
+            ipcSend({ type: "focus_page" });
+            return;
+          }
+          return;
+        }
+
+        if (e.ctrlKey || e.altKey) return;
+
+        const key = e.key;
+        if (state.pendingG) {
+          state.pendingG = false;
+          clearTimeout(state.pendingGTimer);
+          if (key === "g") {
+            e.preventDefault();
+            const indices = clampCursor();
+            if (indices.length > 0) {
+              state.cursor = indices[0];
+              render();
+            }
+            return;
+          }
+        }
+
+        const reorder = (delta) => {
+          if (state.filterText) return;
+          const from = state.cursor;
+          const to = from + delta;
+          if (to < 0 || to >= state.tabs.length) return;
+          state.cursor = to;
+          state.movingCursor = true;
+          ipcSend({ type: "move_tab", from, to });
+        };
+
+        switch (key) {
+          case "J":
+            e.preventDefault();
+            reorder(1);
+            break;
+          case "K":
+            e.preventDefault();
+            reorder(-1);
+            break;
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            if (e.shiftKey) reorder(1);
+            else moveCursor(1);
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            if (e.shiftKey) reorder(-1);
+            else moveCursor(-1);
+            break;
+          case "g":
+            e.preventDefault();
+            state.pendingG = true;
+            state.pendingGTimer = setTimeout(() => { state.pendingG = false; }, 800);
+            break;
+          case "G": {
+            e.preventDefault();
+            const indices = clampCursor();
+            if (indices.length > 0) {
+              state.cursor = indices[indices.length - 1];
+              render();
+            }
+            break;
+          }
+          case "Enter":
+          case "l":
+          case "ArrowRight":
+            e.preventDefault();
+            activateCursorAndFocusPage();
+            break;
+          case "Escape":
+            e.preventDefault();
+            closeFilter(true);
+            ipcSend({ type: "focus_page" });
+            break;
+          case "x":
+          case "d":
+            e.preventDefault();
+            ipcSend({ type: "close_tab_at", index: state.cursor });
+            break;
+          case "X":
+            e.preventDefault();
+            ipcSend({ type: "reopen_tab" });
+            break;
+          case "t":
+          case "o":
+            e.preventDefault();
+            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            break;
+          case "/":
+            e.preventDefault();
+            openFilter();
+            break;
+        }
+      });
+
+      window.__SIDEBAR_UPDATE__ = (snapshot, isFocused) => {
+        const prevActive = state.active;
+        state.tabs = (snapshot && snapshot.tabs) || [];
+        state.active = (snapshot && snapshot.active) || 0;
+        const gainedFocus = Boolean(isFocused) && !state.focused;
+        state.focused = Boolean(isFocused);
+        if (state.movingCursor) {
+          state.movingCursor = false;
+        } else if (gainedFocus || state.active !== prevActive) {
+          state.cursor = state.active;
+        }
+        render();
+      };
+
+      ipcSend({ type: "ready" });
+    })();
+  </script>
+</body>
+</html>

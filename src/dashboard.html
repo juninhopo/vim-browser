@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Monitor — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #0d1017;
+      color: #e5e7eb;
+      overflow: hidden;
+    }
+    .page {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 20px 24px 16px 24px;
+      gap: 16px;
+    }
+    .topbar {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      border-bottom: 1px solid #1f2533;
+      padding-bottom: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: #93c5fd;
+      letter-spacing: 0.04em;
+    }
+    .topbar-meta {
+      font-size: 12px;
+      color: #9ca3af;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: #171c28;
+      border: 1px solid #262e42;
+      color: #cbd5e1;
+      font-size: 11px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: #131722;
+      border: 1px solid #22293a;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card-label {
+      font-size: 11px;
+      color: #9ca3af;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .card-value {
+      font-size: 22px;
+      font-weight: 700;
+      color: #f9fafb;
+      line-height: 1.1;
+    }
+    .card-value.accent { color: #38bdf8; }
+    .card-value.green { color: #34d399; }
+    .card-value.amber { color: #fbbf24; }
+    .card-sub {
+      font-size: 11px;
+      color: #6b7280;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #9ca3af;
+    }
+    .section-title {
+      font-weight: 700;
+      color: #d1d5db;
+      letter-spacing: 0.04em;
+    }
+    .table-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      background: #111520;
+      border: 1px solid #22293a;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #161b28;
+      color: #9ca3af;
+      font-weight: 600;
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid #252c3f;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    thead th.num, tbody td.num {
+      text-align: right;
+    }
+    tbody tr {
+      border-bottom: 1px solid #1a2030;
+      cursor: pointer;
+    }
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+    tbody tr.selected {
+      background: rgba(37, 99, 235, 0.22);
+      outline: 1px solid rgba(59, 130, 246, 0.6);
+      outline-offset: -1px;
+    }
+    tbody td {
+      padding: 9px 12px;
+      vertical-align: middle;
+    }
+    .tab-title {
+      color: #f3f4f6;
+      font-weight: 500;
+      max-width: 420px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tab-url {
+      font-size: 10px;
+      color: #6b7280;
+      max-width: 420px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .bar-cell {
+      width: 170px;
+    }
+    .ram-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .ram-bar {
+      width: 82px;
+      height: 6px;
+      background: #1e2433;
+      border-radius: 3px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .ram-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: #38bdf8;
+    }
+    .ram-fill.warn { background: #fbbf24; }
+    .ram-fill.high { background: #f87171; }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .badge-active { background: #1d4ed8; color: #eff6ff; }
+    .badge-bg { background: #1f2937; color: #9ca3af; }
+    .badge-dash { background: #0f766e; color: #ccfbf1; }
+    .badge-shared { background: #4c1d95; color: #ede9fe; margin-left: 4px; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #9ca3af;
+      border-top: 1px solid #1f2533;
+      padding-top: 10px;
+    }
+    .footer kbd {
+      color: #fbbf24;
+      font-weight: 700;
+      font-family: inherit;
+    }
+    .footer-keys {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <h1>VIM-BROWSER — SYSTEM MONITOR</h1>
+      <div class="topbar-meta">
+        <span class="pill" id="sortPill">Sort: RAM ↓</span>
+        <span class="pill" id="uptimePill">Uptime: 0s</span>
+        <span class="pill" id="updatedPill">Live · 1.5s</span>
+      </div>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-label">Total App RAM</div>
+        <div class="card-value accent" id="totalRam">—</div>
+        <div class="card-sub" id="totalCpu">CPU: —</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Host (vim-browser)</div>
+        <div class="card-value green" id="hostRam">—</div>
+        <div class="card-sub" id="hostMeta">PID —</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Tabs WebContent</div>
+        <div class="card-value amber" id="tabsRam">—</div>
+        <div class="card-sub" id="tabsMeta">— tabs · — procs</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Sidebar Process</div>
+        <div class="card-value" id="sidebarRam">—</div>
+        <div class="card-sub" id="sidebarMeta">PID —</div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <span class="section-title">OPEN TABS</span>
+      <span id="closedInfo"></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:44px;">#</th>
+            <th>Tab</th>
+            <th class="num" style="width:84px;">PID</th>
+            <th class="num bar-cell">RAM</th>
+            <th class="num" style="width:78px;">CPU</th>
+            <th style="width:130px;">Status</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="footer">
+      <div class="footer-keys">
+        <span><kbd>j/k</kbd> move</span>
+        <span><kbd>Enter/l</kbd> switch tab</span>
+        <span><kbd>x/d</kbd> kill tab</span>
+        <span><kbd>s</kbd> sort</span>
+        <span><kbd>r</kbd> refresh</span>
+        <span><kbd>t</kbd> new tab</span>
+        <span><kbd>Ctrl+h</kbd> sidebar</span>
+        <span><kbd>q</kbd> close monitor</span>
+      </div>
+      <span id="rowInfo">0/0</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const tbody = document.getElementById("tbody");
+      const sortPill = document.getElementById("sortPill");
+      const uptimePill = document.getElementById("uptimePill");
+      const totalRamEl = document.getElementById("totalRam");
+      const totalCpuEl = document.getElementById("totalCpu");
+      const hostRamEl = document.getElementById("hostRam");
+      const hostMetaEl = document.getElementById("hostMeta");
+      const tabsRamEl = document.getElementById("tabsRam");
+      const tabsMetaEl = document.getElementById("tabsMeta");
+      const sidebarRamEl = document.getElementById("sidebarRam");
+      const sidebarMetaEl = document.getElementById("sidebarMeta");
+      const closedInfoEl = document.getElementById("closedInfo");
+      const rowInfoEl = document.getElementById("rowInfo");
+
+      const SORTS = ["ram", "cpu", "index"];
+      const SORT_LABELS = { ram: "RAM ↓", cpu: "CPU ↓", index: "Tab #" };
+
+      const state = {
+        metrics: null,
+        rows: [],
+        cursor: 0,
+        sortIdx: 0,
+        pendingG: false,
+        pendingGTimer: null,
+      };
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify(payload));
+          }
+        } catch (_) {}
+      }
+
+      function fmtMb(mb) {
+        if (!Number.isFinite(mb)) return "—";
+        if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+        return `${mb.toFixed(1)} MB`;
+      }
+
+      function fmtUptime(secs) {
+        const h = Math.floor(secs / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        const s = secs % 60;
+        if (h > 0) return `${h}h ${m}m ${s}s`;
+        if (m > 0) return `${m}m ${s}s`;
+        return `${s}s`;
+      }
+
+      function sortRows(tabs) {
+        const mode = SORTS[state.sortIdx];
+        const copy = tabs.slice();
+        if (mode === "ram") {
+          copy.sort((a, b) => b.rss_mb - a.rss_mb || a.index - b.index);
+        } else if (mode === "cpu") {
+          copy.sort((a, b) => b.cpu_pct - a.cpu_pct || b.rss_mb - a.rss_mb);
+        } else {
+          copy.sort((a, b) => a.index - b.index);
+        }
+        return copy;
+      }
+
+      function render() {
+        const m = state.metrics;
+        if (!m) return;
+
+        sortPill.textContent = `Sort: ${SORT_LABELS[SORTS[state.sortIdx]]}`;
+        uptimePill.textContent = `Uptime: ${fmtUptime(m.uptime_secs)}`;
+
+        totalRamEl.textContent = fmtMb(m.total_rss_mb);
+        totalCpuEl.textContent = `CPU: ${m.total_cpu_pct.toFixed(1)}% · ${m.unique_web_processes + 1} procs`;
+
+        hostRamEl.textContent = fmtMb(m.host.rss_mb);
+        hostMetaEl.textContent = `PID ${m.host.pid} · CPU ${m.host.cpu_pct.toFixed(1)}%`;
+
+        tabsRamEl.textContent = fmtMb(m.tabs_rss_mb);
+        tabsMetaEl.textContent = `${m.tabs.length} tabs · ${m.unique_web_processes} WebContent procs`;
+
+        if (m.sidebar) {
+          sidebarRamEl.textContent = fmtMb(m.sidebar.rss_mb);
+          sidebarMetaEl.textContent = `PID ${m.sidebar.pid} · CPU ${m.sidebar.cpu_pct.toFixed(1)}%`;
+        } else {
+          sidebarRamEl.textContent = "—";
+          sidebarMetaEl.textContent = "Shared / N/A";
+        }
+
+        closedInfoEl.textContent =
+          m.closed_tabs_count > 0 ? `Closed history: ${m.closed_tabs_count} (X to reopen)` : "";
+
+        state.rows = sortRows(m.tabs);
+        if (state.cursor >= state.rows.length) {
+          state.cursor = Math.max(0, state.rows.length - 1);
+        }
+
+        const maxRam = Math.max(1, ...state.rows.map((r) => r.rss_mb));
+        tbody.innerHTML = "";
+
+        state.rows.forEach((tab, rowIdx) => {
+          const tr = document.createElement("tr");
+          if (rowIdx === state.cursor) tr.classList.add("selected");
+
+          const pct = Math.min(100, Math.round((tab.rss_mb / maxRam) * 100));
+          const fillClass =
+            tab.rss_mb >= 400 ? "ram-fill high" : tab.rss_mb >= 200 ? "ram-fill warn" : "ram-fill";
+
+          const statusHtml = tab.is_dashboard
+            ? `<span class="badge badge-dash">MONITOR</span>`
+            : tab.is_active
+              ? `<span class="badge badge-active">ACTIVE</span>`
+              : `<span class="badge badge-bg">BG</span>`;
+          const sharedHtml = tab.shared_pid ? `<span class="badge badge-shared">SHARED</span>` : "";
+
+          tr.innerHTML = `
+            <td>${tab.index + 1}</td>
+            <td>
+              <div class="tab-title"></div>
+              <div class="tab-url"></div>
+            </td>
+            <td class="num">${tab.pid ? tab.pid : "—"}</td>
+            <td class="num bar-cell">
+              <div class="ram-row">
+                <span>${fmtMb(tab.rss_mb)}</span>
+                <span class="ram-bar"><span class="${fillClass}" style="width:${pct}%"></span></span>
+              </div>
+            </td>
+            <td class="num">${tab.cpu_pct.toFixed(1)}%</td>
+            <td>${statusHtml}${sharedHtml}</td>
+          `;
+          tr.querySelector(".tab-title").textContent = tab.title || tab.url || "Untitled";
+          tr.querySelector(".tab-url").textContent = tab.is_dashboard ? "vim-browser://monitor" : tab.url;
+
+          tr.addEventListener("click", () => {
+            state.cursor = rowIdx;
+            ipcSend({ type: "switch_tab", index: tab.index });
+          });
+
+          tbody.appendChild(tr);
+          if (rowIdx === state.cursor) {
+            tr.scrollIntoView({ block: "nearest" });
+          }
+        });
+
+        rowInfoEl.textContent = state.rows.length > 0 ? `${state.cursor + 1}/${state.rows.length}` : "0/0";
+      }
+
+      window.__DASHBOARD_UPDATE__ = (metrics) => {
+        state.metrics = metrics;
+        render();
+      };
+
+      window.addEventListener("keydown", (e) => {
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            ipcSend({ type: "focus_sidebar" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "t" && !e.shiftKey) {
+            e.preventDefault();
+            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            return;
+          }
+          if (e.key === "w") {
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            return;
+          }
+          if (/^[1-9]$/.test(e.key)) {
+            e.preventDefault();
+            ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
+            return;
+          }
+          return;
+        }
+
+        if (e.altKey) return;
+
+        const key = e.key;
+        if (state.pendingG) {
+          state.pendingG = false;
+          clearTimeout(state.pendingGTimer);
+          if (key === "g") {
+            e.preventDefault();
+            state.cursor = 0;
+            render();
+            return;
+          }
+        }
+
+        switch (key) {
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            if (state.rows.length > 0) {
+              state.cursor = (state.cursor + 1) % state.rows.length;
+              render();
+            }
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            if (state.rows.length > 0) {
+              state.cursor = (state.cursor - 1 + state.rows.length) % state.rows.length;
+              render();
+            }
+            break;
+          case "g":
+            e.preventDefault();
+            state.pendingG = true;
+            state.pendingGTimer = setTimeout(() => { state.pendingG = false; }, 800);
+            break;
+          case "G":
+            e.preventDefault();
+            if (state.rows.length > 0) {
+              state.cursor = state.rows.length - 1;
+              render();
+            }
+            break;
+          case "Enter":
+          case "l":
+            e.preventDefault();
+            if (state.rows[state.cursor]) {
+              ipcSend({ type: "switch_tab", index: state.rows[state.cursor].index });
+            }
+            break;
+          case "x":
+          case "d":
+            e.preventDefault();
+            if (state.rows[state.cursor]) {
+              ipcSend({ type: "close_tab_at", index: state.rows[state.cursor].index });
+              setTimeout(() => ipcSend({ type: "request_stats" }), 120);
+            }
+            break;
+          case "s":
+            e.preventDefault();
+            state.sortIdx = (state.sortIdx + 1) % SORTS.length;
+            render();
+            break;
+          case "r":
+            e.preventDefault();
+            ipcSend({ type: "request_stats" });
+            break;
+          case "t":
+            e.preventDefault();
+            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            break;
+          case "J":
+            e.preventDefault();
+            ipcSend({ type: "prev_tab" });
+            break;
+          case "K":
+            e.preventDefault();
+            ipcSend({ type: "next_tab" });
+            break;
+          case "q":
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            break;
+        }
+      });
+
+      ipcSend({ type: "ready" });
+      ipcSend({ type: "request_stats" });
+      setInterval(() => ipcSend({ type: "request_stats" }), 1500);
+    })();
+  </script>
+</body>
+</html>
