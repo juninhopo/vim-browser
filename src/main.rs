@@ -45,8 +45,94 @@ fn set_dock_icon(png_bytes: &[u8]) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn setup_macos_edit_menu() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, sel};
+    use std::ffi::CString;
+
+    unsafe fn ns_string(s: &str) -> *mut AnyObject {
+        let c = CString::new(s).unwrap_or_default();
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
+    }
+
+    unsafe fn add_item(
+        menu: *mut AnyObject,
+        title: &str,
+        action: objc2::runtime::Sel,
+        key: &str,
+        shift: bool,
+    ) {
+        unsafe {
+            let t = ns_string(title);
+            let k = ns_string(key);
+            let alloc: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+            let item: *mut AnyObject = msg_send![
+                alloc,
+                initWithTitle: t,
+                action: action,
+                keyEquivalent: k
+            ];
+            if shift {
+                // NSEventModifierFlagCommand (1 << 20) | NSEventModifierFlagShift (1 << 17)
+                let mask: usize = (1 << 20) | (1 << 17);
+                let _: () = msg_send![item, setKeyEquivalentModifierMask: mask];
+            }
+            let _: () = msg_send![menu, addItem: item];
+            let _: () = msg_send![item, release];
+        }
+    }
+
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+
+        let main_menu_alloc: *mut AnyObject = msg_send![class!(NSMenu), alloc];
+        let main_menu: *mut AnyObject = msg_send![main_menu_alloc, init];
+
+        // App menu (required as first item on macOS).
+        let app_menu_item_alloc: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+        let app_menu_item: *mut AnyObject = msg_send![app_menu_item_alloc, init];
+        let app_menu_alloc: *mut AnyObject = msg_send![class!(NSMenu), alloc];
+        let app_menu: *mut AnyObject = msg_send![app_menu_alloc, init];
+        add_item(app_menu, "Quit vim-browser", sel!(terminate:), "q", false);
+        let _: () = msg_send![app_menu_item, setSubmenu: app_menu];
+        let _: () = msg_send![main_menu, addItem: app_menu_item];
+
+        // Edit menu — enables Cmd+C, Cmd+V, Cmd+X, Cmd+A, Cmd+Z, Cmd+Shift+Z in all WKWebViews.
+        let edit_item_alloc: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+        let edit_item: *mut AnyObject = msg_send![edit_item_alloc, init];
+        let edit_title = ns_string("Edit");
+        let edit_menu_alloc: *mut AnyObject = msg_send![class!(NSMenu), alloc];
+        let edit_menu: *mut AnyObject = msg_send![edit_menu_alloc, initWithTitle: edit_title];
+
+        add_item(edit_menu, "Undo", sel!(undo:), "z", false);
+        add_item(edit_menu, "Redo", sel!(redo:), "z", true);
+        add_item(edit_menu, "Cut", sel!(cut:), "x", false);
+        add_item(edit_menu, "Copy", sel!(copy:), "c", false);
+        add_item(edit_menu, "Paste", sel!(paste:), "v", false);
+        add_item(edit_menu, "Select All", sel!(selectAll:), "a", false);
+
+        let _: () = msg_send![edit_item, setSubmenu: edit_menu];
+        let _: () = msg_send![main_menu, addItem: edit_item];
+
+        let _: () = msg_send![app, setMainMenu: main_menu];
+
+        let _: () = msg_send![app_menu, release];
+        let _: () = msg_send![app_menu_item, release];
+        let _: () = msg_send![edit_menu, release];
+        let _: () = msg_send![edit_item, release];
+        let _: () = msg_send![main_menu, release];
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 fn set_dock_icon(_png_bytes: &[u8]) {}
+
+#[cfg(not(target_os = "macos"))]
+fn setup_macos_edit_menu() {}
 
 pub enum UserEvent {
     Ipc { tab_id: usize, msg: IpcMessage },
@@ -78,6 +164,7 @@ fn main() -> wry::Result<()> {
 
         match event {
             Event::NewEvents(StartCause::Init) => {
+                setup_macos_edit_menu();
                 set_dock_icon(APP_ICON_PNG);
             }
             Event::WindowEvent {
@@ -188,6 +275,16 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::ToggleSidebar => {
                     tab_manager.toggle_sidebar(&window);
+                }
+                IpcMessage::ResizeSidebar { delta } => {
+                    tab_manager.resize_sidebar(&window, delta);
+                }
+                IpcMessage::SetInspectorState {
+                    open,
+                    tab,
+                    height_vh,
+                } => {
+                    tab_manager.set_inspector_state(tab_id, open, tab, height_vh);
                 }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {

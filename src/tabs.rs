@@ -14,8 +14,18 @@ use crate::{
 };
 
 pub const SIDEBAR_TAB_ID: usize = 0;
-const SIDEBAR_WIDTH_LOGICAL: f64 = 240.0;
+const SIDEBAR_WIDTH_DEFAULT: f64 = 240.0;
+const SIDEBAR_WIDTH_MIN: f64 = 160.0;
+const SIDEBAR_WIDTH_MAX: f64 = 520.0;
 const IPC_TOKEN_PLACEHOLDER: &str = "__VIM_IPC_TOKEN__";
+const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+
+pub struct InspectorState {
+    pub open: bool,
+    pub tab: String,
+    pub height_vh: u32,
+}
 
 pub struct Tab {
     pub id: usize,
@@ -24,6 +34,7 @@ pub struct Tab {
     pub url: String,
     pub open_cmd_on_load: bool,
     pub is_dashboard: bool,
+    pub inspector: InspectorState,
 }
 
 pub struct TabManager {
@@ -31,6 +42,7 @@ pub struct TabManager {
     sidebar: WebView,
     sidebar_visible: bool,
     sidebar_focused: bool,
+    sidebar_width: f64,
     tabs: Vec<Tab>,
     active: usize,
     closed_urls: Vec<String>,
@@ -43,7 +55,7 @@ impl TabManager {
         let session_token = generate_session_token();
         let sidebar_token = session_token.clone();
         let sidebar_proxy = proxy.clone();
-        let bounds = Self::sidebar_rect(window);
+        let bounds = Self::sidebar_rect_with_width(window, SIDEBAR_WIDTH_DEFAULT);
         let sidebar_html = SIDEBAR_HTML.replace(IPC_TOKEN_PLACEHOLDER, &session_token);
 
         let sidebar = WebViewBuilder::new()
@@ -70,6 +82,7 @@ impl TabManager {
             sidebar,
             sidebar_visible: true,
             sidebar_focused: false,
+            sidebar_width: SIDEBAR_WIDTH_DEFAULT,
             tabs: Vec::new(),
             active: 0,
             closed_urls: Vec::new(),
@@ -90,23 +103,27 @@ impl TabManager {
         self.tabs.get(self.active)
     }
 
-    fn sidebar_phys_width(window: &Window) -> u32 {
-        (SIDEBAR_WIDTH_LOGICAL * window.scale_factor()).round() as u32
+    fn sidebar_phys_width_for(window: &Window, logical_w: f64) -> u32 {
+        (logical_w * window.scale_factor()).round() as u32
     }
 
-    fn sidebar_rect(window: &Window) -> Rect {
+    fn sidebar_rect_with_width(window: &Window, logical_w: f64) -> Rect {
         let size = window.inner_size();
-        let w = Self::sidebar_phys_width(window).min(size.width);
+        let w = Self::sidebar_phys_width_for(window, logical_w).min(size.width);
         Rect {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(w, size.height).into(),
         }
     }
 
+    fn sidebar_rect(&self, window: &Window) -> Rect {
+        Self::sidebar_rect_with_width(window, self.sidebar_width)
+    }
+
     fn page_rect(&self, window: &Window) -> Rect {
         let size = window.inner_size();
         if self.sidebar_visible {
-            let sw = Self::sidebar_phys_width(window).min(size.width);
+            let sw = Self::sidebar_phys_width_for(window, self.sidebar_width).min(size.width);
             Rect {
                 position: PhysicalPosition::new(sw as i32, 0).into(),
                 size: PhysicalSize::new(size.width.saturating_sub(sw), size.height).into(),
@@ -137,6 +154,7 @@ impl TabManager {
 
         let webview = WebViewBuilder::new()
             .with_url(&target)
+            .with_user_agent(BROWSER_USER_AGENT)
             .with_bounds(bounds)
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
@@ -164,6 +182,11 @@ impl TabManager {
             url: target,
             open_cmd_on_load,
             is_dashboard: false,
+            inspector: InspectorState {
+                open: false,
+                tab: "elements".to_string(),
+                height_vh: 42,
+            },
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -325,9 +348,19 @@ impl TabManager {
         self.broadcast_tabs();
     }
 
+    pub fn resize_sidebar(&mut self, window: &Window, delta: i32) {
+        if delta == 0 {
+            self.sidebar_width = SIDEBAR_WIDTH_DEFAULT;
+        } else {
+            self.sidebar_width = (self.sidebar_width + delta as f64)
+                .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
+        }
+        self.resize_all(window);
+    }
+
     pub fn resize_all(&self, window: &Window) {
         if self.sidebar_visible {
-            let _ = self.sidebar.set_bounds(Self::sidebar_rect(window));
+            let _ = self.sidebar.set_bounds(self.sidebar_rect(window));
         }
         let page_bounds = self.page_rect(window);
         for tab in &self.tabs {
@@ -348,6 +381,14 @@ impl TabManager {
         self.broadcast_tabs();
     }
 
+    pub fn set_inspector_state(&mut self, tab_id: usize, open: bool, tab: String, height_vh: u32) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            t.inspector.open = open;
+            t.inspector.tab = tab;
+            t.inspector.height_vh = height_vh.clamp(20, 88);
+        }
+    }
+
     pub fn handle_ready(&mut self, tab_id: usize) {
         if tab_id == SIDEBAR_TAB_ID {
             self.broadcast_tabs();
@@ -355,6 +396,7 @@ impl TabManager {
         }
 
         let mut should_open_cmd = false;
+        let mut restore_inspector: Option<(String, u32)> = None;
         let is_active = self.active_tab().map(|t| t.id == tab_id).unwrap_or(false);
 
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -362,10 +404,23 @@ impl TabManager {
                 tab.open_cmd_on_load = false;
                 should_open_cmd = true;
             }
+            if tab.inspector.open {
+                restore_inspector = Some((tab.inspector.tab.clone(), tab.inspector.height_vh));
+            }
         }
 
         if is_active {
             self.broadcast_tabs();
+            if let Some((insp_tab, height_vh)) = restore_inspector {
+                if let Some(wv) = self.active_webview() {
+                    if let Ok(tab_json) = serde_json::to_string(&insp_tab) {
+                        let script = format!(
+                            "window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.restore({tab_json}, {height_vh});"
+                        );
+                        let _ = wv.evaluate_script(&script);
+                    }
+                }
+            }
             if should_open_cmd {
                 if let Some(wv) = self.active_webview() {
                     let _ = wv.evaluate_script(
@@ -483,6 +538,11 @@ impl TabManager {
             url: "vim-browser://monitor".to_string(),
             open_cmd_on_load: false,
             is_dashboard: true,
+            inspector: InspectorState {
+                open: false,
+                tab: "elements".to_string(),
+                height_vh: 42,
+            },
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;

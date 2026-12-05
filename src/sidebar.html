@@ -610,6 +610,18 @@
             e.preventDefault();
             ipcSend({ type: "new_tab", url: null, open_cmd: true });
             break;
+          case ">":
+            e.preventDefault();
+            ipcSend({ type: "resize_sidebar", delta: 30 });
+            break;
+          case "<":
+            e.preventDefault();
+            ipcSend({ type: "resize_sidebar", delta: -30 });
+            break;
+          case "=":
+            e.preventDefault();
+            ipcSend({ type: "resize_sidebar", delta: 0 });
+            break;
           case "/":
             e.preventDefault();
             openFilter();

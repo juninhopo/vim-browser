@@ -170,7 +170,7 @@
 
   const state = {
     open: false,
-    tall: false,
+    heightVh: 42,
     tab: "elements",
     expanded: new WeakSet(),
     rows: [], // flattened visible DOM tree rows: [{ el, depth, hasChildren, isExpanded }]
@@ -631,7 +631,7 @@
   function render() {
     if (!ui || !state.open) return;
 
-    ui.drawer.style.height = state.tall ? "70vh" : "42vh";
+    ui.drawer.style.height = `${state.heightVh}vh`;
     for (const btn of ui.tabBtns) {
       btn.classList.toggle("active", btn.dataset.tab === state.tab);
     }
@@ -750,11 +750,10 @@
 
     if (e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === "k" || e.key === "K") {
-        // Jump focus back to page while keeping Inspector open.
+        // Jump focus UP to the page while keeping Inspector open at the bottom.
         e.preventDefault();
         e.stopImmediatePropagation();
-        const b = bridge();
-        b && b.setMode("NORMAL");
+        blurDrawer();
         return true;
       }
       return false;
@@ -777,6 +776,7 @@
     if (key === "1" || key === "2" || key === "3" || key === "4") {
       resetPending();
       state.tab = TABS[parseInt(key, 10) - 1];
+      syncStateToHost();
       render();
       return true;
     }
@@ -785,14 +785,43 @@
       resetPending();
       const idx = TABS.indexOf(state.tab);
       state.tab = TABS[(idx + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length];
+      syncStateToHost();
       render();
       return true;
     }
 
     if (key === "z") {
       resetPending();
-      state.tall = !state.tall;
+      state.heightVh = state.heightVh >= 65 ? 42 : 70;
+      syncStateToHost();
       render();
+      return true;
+    }
+
+    if (key === ">" || key === "+" || (e.shiftKey && e.code === "Period")) {
+      resetPending();
+      state.heightVh = Math.min(88, state.heightVh + 8);
+      syncStateToHost();
+      render();
+      updateHighlightBox();
+      return true;
+    }
+
+    if (key === "<" || key === "-" || (e.shiftKey && e.code === "Comma")) {
+      resetPending();
+      state.heightVh = Math.max(20, state.heightVh - 8);
+      syncStateToHost();
+      render();
+      updateHighlightBox();
+      return true;
+    }
+
+    if (key === "=") {
+      resetPending();
+      state.heightVh = 42;
+      syncStateToHost();
+      render();
+      updateHighlightBox();
       return true;
     }
 
@@ -1092,12 +1121,16 @@
           bottom: 28px;
           height: 42vh;
           background: #0d111a;
-          border-top: 2px solid #34d399;
+          border-top: 2px solid #1f2b3a;
           color: #d1d5db;
           font-size: 12px;
           line-height: 1.45;
           flex-direction: column;
           box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.55);
+          transition: border-color 120ms ease;
+        }
+        .drawer.focused {
+          border-top-color: #34d399;
         }
         .head {
           display: flex;
@@ -1280,7 +1313,7 @@
             <button class="tab-btn" data-tab="storage">4 Storage</button>
           </div>
           <div class="head-keys">
-            <kbd>j/k/h/l</kbd> tree · <kbd>p</kbd> pick · <kbd>ys/yh</kbd> yank · <kbd>e</kbd> style · <kbd>z</kbd> size · <kbd>q</kbd> close
+            <kbd>Ctrl+k</kbd> page · <kbd>j/k/h/l</kbd> nav · <kbd>p</kbd> pick · <kbd>&lt;/&gt;/=</kbd> resize · <kbd>q</kbd> close
           </div>
         </div>
         <div class="body">
@@ -1293,6 +1326,11 @@
         </div>
       </div>
     `;
+
+    const drawer = shadow.getElementById("drawer");
+    drawer.addEventListener("pointerdown", () => {
+      if (state.open) focusDrawer();
+    });
 
     const tabBtns = Array.from(shadow.querySelectorAll(".tab-btn"));
     for (const btn of tabBtns) {
@@ -1331,14 +1369,30 @@
     };
   }
 
-  function open(targetEl = null) {
+  function syncStateToHost() {
+    const b = bridge();
+    if (!b) return;
+    b.ipcSend({
+      type: "set_inspector_state",
+      open: state.open,
+      tab: state.tab,
+      height_vh: state.heightVh,
+    });
+  }
+
+  function open(targetEl = null, initialTab = null, focusNow = true) {
     mountUi();
     if (!ui) return;
     state.open = true;
     ui.drawer.style.display = "flex";
+    ui.drawer.classList.toggle("focused", focusNow);
 
     if (document.documentElement) state.expanded.add(document.documentElement);
     if (document.body) state.expanded.add(document.body);
+
+    if (initialTab && TABS.includes(initialTab)) {
+      state.tab = initialTab;
+    }
 
     if (targetEl) {
       state.tab = "elements";
@@ -1348,8 +1402,38 @@
     }
 
     const b = bridge();
+    if (focusNow) {
+      b && b.setMode("INSPECT");
+    }
+    syncStateToHost();
+    render();
+  }
+
+  function restore(tab, heightVh) {
+    if (Number.isFinite(heightVh)) {
+      state.heightVh = Math.max(20, Math.min(88, heightVh));
+    }
+    open(null, tab || "elements", false);
+  }
+
+  function focusDrawer() {
+    if (!state.open) {
+      return;
+    }
+    if (ui) ui.drawer.classList.add("focused");
+    const b = bridge();
     b && b.setMode("INSPECT");
     render();
+  }
+
+  function blurDrawer() {
+    if (ui) ui.drawer.classList.remove("focused");
+    closePrompt();
+    resetPending();
+    const b = bridge();
+    if (b && b.getMode() === "INSPECT") {
+      b.setMode("NORMAL");
+    }
   }
 
   function close() {
@@ -1361,6 +1445,7 @@
       ui.hlBox.style.display = "none";
       ui.hlTag.style.display = "none";
     }
+    syncStateToHost();
     const b = bridge();
     if (b && b.getMode() === "INSPECT") {
       b.setMode("NORMAL");
@@ -1404,8 +1489,25 @@
   window.addEventListener("scroll", updateHighlightBox, { passive: true });
   window.addEventListener("resize", updateHighlightBox);
 
+  function resizeBy(deltaVh) {
+    if (!state.open) return;
+    if (deltaVh === 0) {
+      state.heightVh = 42;
+    } else {
+      state.heightVh = Math.max(20, Math.min(88, state.heightVh + deltaVh));
+    }
+    syncStateToHost();
+    render();
+    updateHighlightBox();
+  }
+
   window.__VIM_INSPECTOR__ = {
     open,
+    openTab: (tab) => open(null, tab, true),
+    restore,
+    focus: focusDrawer,
+    blur: blurDrawer,
+    resizeBy,
     close,
     toggle,
     pickElement,

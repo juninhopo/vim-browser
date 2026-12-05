@@ -69,7 +69,7 @@ cargo run -- https://news.ycombinator.com
 | `K` / `gt` | Next tab (`2gt` jumps to tab 2; `Cmd+1..9` also works) |
 | `gm` / `:stats` | Open live System Monitor (RAM/CPU per tab) |
 
-**Inside the Left Sidebar (`Ctrl+h`):** `j`/`k` navigate · `J`/`K` reorder tabs · `gg`/`G` top/bottom · `/` filter tabs · `x`/`d` close · `t` new tab · `Enter`/`l`/`Ctrl+l` jump to page.
+**Inside the Left Sidebar (`Ctrl+h`):** `j`/`k` navigate · `J`/`K` reorder tabs · `<`/`>`/`=` resize sidebar · `gg`/`G` top/bottom · `/` filter tabs · `x`/`d` close · `t` new tab · `Enter`/`l`/`Ctrl+l` jump to page.
 
 ### Find & Visual Mode
 
@@ -86,7 +86,9 @@ cargo run -- https://news.ycombinator.com
 
 | Key | Action |
 | --- | --- |
-| `gD` / `Cmd+Option+I` / `:inspect` | Toggle Vim DevTools Inspector drawer |
+| `gD` / `Cmd+Option+I` / `:inspect` | Toggle bottom Vim DevTools Inspector |
+| `Ctrl+j` / `Ctrl+k` | Move focus between Page (top) and Inspector (bottom) when open |
+| `:net` / `:con` / `:storage` / `:dom` | Open Inspector directly on Network / Console / Storage / Elements |
 | `gP` / `:pick` | Pick any visible element on the page via hints and inspect it |
 | `1` / `2` / `3` / `4` (`Tab`) | Switch tabs: Elements · Console · Network · Storage |
 | `j` / `k` / `h` / `l` (`gg` / `G`) | Navigate & expand/collapse DOM tree (with live page highlight box) |
@@ -94,7 +96,8 @@ cargo run -- https://news.ycombinator.com
 | `ys` / `yh` / `yt` | Yank CSS selector / `outerHTML` / `innerText` |
 | `e` / `dd` | Live-edit inline `style` / delete DOM node |
 | `i` (in Console) | JS REPL (`$0` = currently inspected element) |
-| `z` / `Ctrl+k` / `q` | Toggle drawer height / focus page / close Inspector |
+| `<` / `>` / `=` (`z`) | Shrink / grow / reset drawer height (or quick toggle `z`) |
+| `q` / `Esc` | Close Inspector |
 
 ### Navigation, Scroll & Commands
 

@@ -95,6 +95,7 @@
       lineMode: false,
     },
     inspectPickCb: null,
+    allowInsert: false,
   };
 
   const IPC_TOKEN = "__VIM_IPC_TOKEN__";
@@ -252,6 +253,7 @@
     );
     for (const el of candidates) {
       if (isVisible(el)) {
+        state.allowInsert = true;
         el.focus();
         if (typeof el.select === "function") {
           try {
@@ -329,10 +331,30 @@
     }
   }
 
+  function filterHelpRows(query) {
+    if (!hud || !hud.helpTable) return;
+    const needle = (query || "").trim().toLowerCase();
+    const rows = hud.helpTable.querySelectorAll("tr");
+    let visible = 0;
+    for (const row of rows) {
+      const match = !needle || row.textContent.toLowerCase().includes(needle);
+      row.style.display = match ? "" : "none";
+      if (match) visible++;
+    }
+    if (hud.helpEmpty) {
+      hud.helpEmpty.style.display = visible === 0 ? "block" : "none";
+    }
+  }
+
   function toggleHelp(forceState) {
     state.helpOpen = typeof forceState === "boolean" ? forceState : !state.helpOpen;
     if (hud) {
-      hud.helpEl.style.display = state.helpOpen ? "block" : "none";
+      hud.helpEl.style.display = state.helpOpen ? "flex" : "none";
+      if (!state.helpOpen && hud.helpSearch) {
+        hud.helpSearch.value = "";
+        hud.helpSearch.blur();
+        filterHelpRows("");
+      }
     }
   }
 
@@ -956,6 +978,7 @@
 
     if (action === "click") {
       if (isEditable(el)) {
+        state.allowInsert = true;
         el.focus();
         setMode(MODES.INSERT);
         return;
@@ -1240,6 +1263,21 @@
       case "devtools":
         if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
         break;
+      case "elements":
+      case "dom":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("elements");
+        break;
+      case "console":
+      case "con":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("console");
+        break;
+      case "network":
+      case "net":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("network");
+        break;
+      case "storage":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("storage");
+        break;
       case "pick":
         if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.pickElement();
         break;
@@ -1332,11 +1370,34 @@
       return;
     }
 
-    if (state.helpOpen && key === "?") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      toggleHelp(false);
-      return;
+    if (state.helpOpen) {
+      if (key === "?") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleHelp(false);
+        return;
+      }
+      if (key === "/") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (hud && hud.helpSearch) {
+          hud.helpSearch.focus();
+          hud.helpSearch.select();
+        }
+        return;
+      }
+      if (key === "j" && hud && hud.helpBody) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        hud.helpBody.scrollBy(0, 48);
+        return;
+      }
+      if (key === "k" && hud && hud.helpBody) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        hud.helpBody.scrollBy(0, -48);
+        return;
+      }
     }
 
     // Count prefix digits (1-9 to start, 0-9 to continue).
@@ -1559,6 +1620,40 @@
         e.stopImmediatePropagation();
         openCommandBar("");
         break;
+      case ">":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
+          // Grow page = shrink bottom Inspector.
+          window.__VIM_INSPECTOR__.resizeBy(-8);
+        } else {
+          // Grow page = shrink left sidebar.
+          ipcSend({ type: "resize_sidebar", delta: -30 });
+        }
+        break;
+      case "<":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
+          // Shrink page = grow bottom Inspector.
+          window.__VIM_INSPECTOR__.resizeBy(8);
+        } else {
+          // Shrink page = grow left sidebar.
+          ipcSend({ type: "resize_sidebar", delta: 30 });
+        }
+        break;
+      case "=":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
+          window.__VIM_INSPECTOR__.resizeBy(0);
+        } else {
+          ipcSend({ type: "resize_sidebar", delta: 0 });
+        }
+        break;
       case "?":
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1587,6 +1682,20 @@
         e.stopImmediatePropagation();
         ipcSend({ type: "focus_sidebar" });
         return;
+      }
+      if (e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.focus();
+        return;
+      }
+      if (e.key === "k" || e.key === "K") {
+        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          window.__VIM_INSPECTOR__.blur();
+          return;
+        }
       }
       if (e.key === "b" || e.key === "B") {
         e.preventDefault();
@@ -1642,6 +1751,11 @@
       }
     }
 
+    if (state.helpOpen && hud && document.activeElement === hud.host) {
+      // Allow typing directly inside the Help modal's `/` search input.
+      return;
+    }
+
     if (state.mode === MODES.COMMAND || state.mode === MODES.FIND) {
       // If the page stole focus away from our Shadow DOM prompt input, exit prompt mode
       // so Escape and Normal/Insert keys never get stuck.
@@ -1671,17 +1785,24 @@
 
     const active = getDeepActiveElement();
     if (isEditable(active)) {
-      if (state.mode !== MODES.INSERT) {
-        setMode(MODES.INSERT);
-      }
-      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
+      if (!state.allowInsert) {
         if (typeof active.blur === "function") active.blur();
         setMode(MODES.NORMAL);
+      } else {
+        if (state.mode !== MODES.INSERT) {
+          setMode(MODES.INSERT);
+        }
+        if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          state.allowInsert = false;
+          if (typeof active.blur === "function") active.blur();
+          setMode(MODES.NORMAL);
+        }
+        return;
       }
-      return;
     } else if (state.mode === MODES.INSERT) {
+      state.allowInsert = false;
       setMode(MODES.NORMAL);
     }
 
@@ -1962,26 +2083,44 @@
         }
         .help {
           display: none;
+          flex-direction: column;
           pointer-events: auto;
           position: fixed;
           right: 14px;
           bottom: 42px;
-          width: 450px;
+          width: 460px;
           max-height: 75vh;
-          overflow-y: auto;
-          background: rgba(13, 17, 26, 0.97);
+          background: #0d111a;
           border: 1px solid #233044;
           border-radius: 8px;
-          padding: 14px 16px;
           color: #e5e7eb;
-          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+          box-shadow: 0 16px 42px rgba(0, 0, 0, 0.72);
+          overflow: hidden;
+        }
+        .help-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 12px 16px 8px 16px;
+          border-bottom: 1px solid #1b2333;
+          flex-shrink: 0;
         }
         .help h3 {
-          margin: 0 0 10px 0;
+          margin: 0;
           font-size: 12px;
           font-weight: 700;
           color: #34d399;
           letter-spacing: 0.05em;
+        }
+        .help-hint {
+          font-size: 10px;
+          color: #64748b;
+        }
+        .help-body {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 10px 16px;
         }
         .help table {
           width: 100%;
@@ -1990,11 +2129,11 @@
           line-height: 1.5;
         }
         .help td {
-          padding: 2.5px 0;
+          padding: 3px 0;
           vertical-align: top;
         }
         .help td:first-child {
-          width: 124px;
+          width: 132px;
           color: #38bdf8;
           font-weight: 600;
           white-space: nowrap;
@@ -2002,31 +2141,72 @@
         .help td:last-child {
           color: #d1d5db;
         }
+        .help-empty {
+          display: none;
+          padding: 14px 0;
+          text-align: center;
+          color: #64748b;
+          font-size: 11px;
+        }
+        .help-search-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 12px;
+          background: #090c12;
+          border-top: 1px solid #1e2738;
+          flex-shrink: 0;
+        }
+        .help-search-prefix {
+          color: #34d399;
+          font-weight: 700;
+        }
+        .help-search {
+          flex: 1;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: #f9fafb;
+          font: inherit;
+          font-size: 12px;
+        }
       </style>
       <div class="hud-root">
         <div class="hints-layer" id="hintsLayer"></div>
         <div class="help" id="help">
-          <h3>VIM-BROWSER — KEYBINDINGS</h3>
-          <table>
-            <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
-            <tr><td>yi / I / yI</td><td>Copy image / open image / copy image URL</td></tr>
-            <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
-            <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
-            <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
-            <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
-            <tr><td>gD / Cmd+Opt+I</td><td>Toggle Vim DevTools Inspector</td></tr>
-            <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
-            <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
-            <tr><td>J / K (gT/gt)</td><td>Prev / next tab (2gt = tab 2, Cmd+1..9)</td></tr>
-            <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
-            <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>
-            <tr><td>j / k / h / l</td><td>Scroll (supports count, e.g. 5j)</td></tr>
-            <tr><td>d / u / gg / G</td><td>Half-page down/up / top / bottom</td></tr>
-            <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
-            <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
-            <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>
-            <tr><td>gi / Esc / ?</td><td>Focus input / NORMAL mode / toggle help</td></tr>
-          </table>
+          <div class="help-head">
+            <h3>VIM-BROWSER — KEYBINDINGS</h3>
+            <span class="help-hint">/ search · Esc close</span>
+          </div>
+          <div class="help-body" id="helpBody">
+            <table id="helpTable">
+              <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
+              <tr><td>yi / I / yI</td><td>Copy image / open image / copy image URL</td></tr>
+              <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
+              <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
+              <tr><td>Ctrl-j / Ctrl-k</td><td>Focus bottom Inspector / back up to page</td></tr>
+              <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
+              <tr><td>&lt; / &gt; / =</td><td>Resize sidebar or Inspector (shrink / grow / reset)</td></tr>
+              <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
+              <tr><td>gD / :net / :con</td><td>Open Inspector (or directly Network/Console)</td></tr>
+              <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
+              <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
+              <tr><td>J / K (gT/gt)</td><td>Prev / next tab (in sidebar: reorder tabs)</td></tr>
+              <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
+              <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>
+              <tr><td>j / k / h / l</td><td>Scroll (supports count, e.g. 5j)</td></tr>
+              <tr><td>d / u / gg / G</td><td>Half-page down/up / top / bottom</td></tr>
+              <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
+              <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
+              <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>
+              <tr><td>gi / Esc / ?</td><td>Focus input / NORMAL mode / toggle help</td></tr>
+            </table>
+            <div class="help-empty" id="helpEmpty">No matching keybindings</div>
+          </div>
+          <div class="help-search-wrap">
+            <span class="help-search-prefix">/</span>
+            <input class="help-search" id="helpSearch" type="text" placeholder="Press / to search commands..." spellcheck="false" autocomplete="off" />
+          </div>
         </div>
         <div class="dock">
           <div class="tab-strip" id="tabStrip"></div>
@@ -2046,6 +2226,30 @@
         </div>
       </div>
     `;
+
+    const helpSearch = shadow.getElementById("helpSearch");
+    helpSearch.addEventListener("input", () => {
+      filterHelpRows(helpSearch.value);
+    });
+    helpSearch.addEventListener("keydown", (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        if (helpSearch.value) {
+          helpSearch.value = "";
+          filterHelpRows("");
+          helpSearch.blur();
+        } else {
+          helpSearch.blur();
+          toggleHelp(false);
+        }
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        helpSearch.blur();
+      }
+    });
 
     const cmdInput = shadow.getElementById("cmdInput");
 
@@ -2143,6 +2347,10 @@
       keysEl: shadow.getElementById("keys"),
       scrollEl: shadow.getElementById("scroll"),
       helpEl: shadow.getElementById("help"),
+      helpBody: shadow.getElementById("helpBody"),
+      helpTable: shadow.getElementById("helpTable"),
+      helpEmpty: shadow.getElementById("helpEmpty"),
+      helpSearch,
     };
     renderHud();
     renderTabs();
@@ -2200,6 +2408,18 @@
     if (state.mode === MODES.HINTS) cancelHints(true);
   });
   window.addEventListener(
+    "pointerdown",
+    (e) => {
+      // Allow any input focus triggered by a user click (including wrapper divs that
+      // programmatically focus an inner <input>/<textarea>, like Google Search).
+      const target = e.composedPath ? e.composedPath()[0] : e.target;
+      if (hud && (target === hud.host || hud.host.contains(target))) return;
+      state.allowInsert = true;
+      state.lastClickAt = Date.now();
+    },
+    true
+  );
+  window.addEventListener(
     "focusin",
     () => {
       if (
@@ -2212,7 +2432,17 @@
         return;
       }
       const active = getDeepActiveElement();
-      setMode(isEditable(active) ? MODES.INSERT : MODES.NORMAL);
+      if (isEditable(active)) {
+        if (!state.allowInsert) {
+          // Block page autofocus on load: user must explicitly pick an input (f, gi, or click).
+          if (typeof active.blur === "function") active.blur();
+          setMode(MODES.NORMAL);
+        } else {
+          setMode(MODES.INSERT);
+        }
+      } else {
+        setMode(MODES.NORMAL);
+      }
     },
     true
   );
@@ -2239,7 +2469,14 @@
           return;
         }
         const active = getDeepActiveElement();
-        setMode(isEditable(active) ? MODES.INSERT : MODES.NORMAL);
+        if (isEditable(active) && state.allowInsert) {
+          setMode(MODES.INSERT);
+        } else {
+          if (Date.now() - (state.lastClickAt || 0) > 250) {
+            state.allowInsert = false;
+          }
+          setMode(MODES.NORMAL);
+        }
       }, 0);
     },
     true
@@ -2251,6 +2488,15 @@
     mountHud();
     syncTitleAndUrl();
     ipcSend({ type: "ready" });
+
+    // Blur any HTML autofocus input so every page always starts in NORMAL mode.
+    if (!state.allowInsert) {
+      const active = getDeepActiveElement();
+      if (isEditable(active) && typeof active.blur === "function") {
+        active.blur();
+      }
+      setMode(MODES.NORMAL);
+    }
 
     // Keep HUD last in documentElement so late-injected sticky ads (z-index: 2147483647)
     // cannot paint over our status bar.

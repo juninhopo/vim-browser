@@ -64,6 +64,8 @@ pub enum IpcMessage {
     FocusSidebar,
     FocusPage,
     ToggleSidebar,
+    ResizeSidebar { delta: i32 },
+    SetInspectorState { open: bool, tab: String, height_vh: u32 },
     OpenDashboard,
     RequestStats,
     Reload,
