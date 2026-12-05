@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-34d399?style=flat-square" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Rust-tao%20%2B%20wry-orange?style=flat-square" alt="Rust tao + wry" />
   <img src="https://img.shields.io/badge/Platform-macOS-black?style=flat-square" alt="macOS" />
   <img src="https://img.shields.io/badge/Mode-100%25%20Keyboard-10b981?style=flat-square" alt="Keyboard-first" />
@@ -26,6 +27,7 @@ Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocke
 - **Full Vim Modal Engine** — `NORMAL`, `INSERT`, `COMMAND`, `HINTS`, `FIND`, and `VISUAL` modes with an isolated Shadow DOM HUD and subframe key bridging.
 - **Native Image Actions** — Hint any image (`<img>`, `<svg>`, or CSS `background-image`) to copy the **real bitmap** straight to the macOS clipboard via Rust, or open it directly.
 - **Paty-Style Vertical Tab Sidebar** — Dedicated side-by-side WebView (`Ctrl+h` / `Ctrl+l`) with Vim navigation, live `/` filtering, and `Shift+j` / `Shift+k` tab reordering.
+- **Built-in Vim DevTools Inspector** — Press `gD` / `Cmd+Option+I` (or `gP` to pick any element by hint!) for a keyboard-only DOM tree, computed styles, live inline style editing, console REPL (`$0`), network monitor, and storage viewer.
 - **Built-in System Monitor** — Press `gm` or run `:stats` to inspect live RAM (RSS) and CPU usage per tab and kill heavy tabs on the spot.
 
 ---
@@ -80,6 +82,20 @@ cargo run -- https://news.ycombinator.com
 | `o` | Swap selection anchor/focus in `VISUAL` mode |
 | `y` | Yank selection to clipboard |
 
+### Built-in Vim DevTools Inspector
+
+| Key | Action |
+| --- | --- |
+| `gD` / `Cmd+Option+I` / `:inspect` | Toggle Vim DevTools Inspector drawer |
+| `gP` / `:pick` | Pick any visible element on the page via hints and inspect it |
+| `1` / `2` / `3` / `4` (`Tab`) | Switch tabs: Elements · Console · Network · Storage |
+| `j` / `k` / `h` / `l` (`gg` / `G`) | Navigate & expand/collapse DOM tree (with live page highlight box) |
+| `p` / `s` / `/` (`n`/`N`) | Hint-pick element / scroll into view / search DOM by CSS selector |
+| `ys` / `yh` / `yt` | Yank CSS selector / `outerHTML` / `innerText` |
+| `e` / `dd` | Live-edit inline `style` / delete DOM node |
+| `i` (in Console) | JS REPL (`$0` = currently inspected element) |
+| `z` / `Ctrl+k` / `q` | Toggle drawer height / focus page / close Inspector |
+
 ### Navigation, Scroll & Commands
 
 | Key | Action |
@@ -104,7 +120,7 @@ cargo run -- https://news.ycombinator.com
 - [x] **Phase 1** — Core Vim modal engine, Shadow DOM HUD, command bar, Rust ↔ JS IPC
 - [x] **Phase 2** — Prefix-free hints for links + native image open & real bitmap clipboard copy
 - [x] **Phase 3** — Native multi-tab manager, vertical Vim sidebar, in-page `/` find, `VISUAL` mode, System Monitor (`:stats`)
-- [ ] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)
+- [x] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)
 - [ ] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy omnibar autocomplete, Chrome import)
 - [ ] **Phase 6** — Daily-Driver Browser Essentials
   - Downloads manager (`:downloads`, save images/files with progress & folder picker)

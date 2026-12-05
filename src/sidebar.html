@@ -289,10 +289,12 @@
         movingCursor: false,
       };
 
+      const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+
       function ipcSend(payload) {
         try {
           if (window.ipc && typeof window.ipc.postMessage === "function") {
-            window.ipc.postMessage(JSON.stringify(payload));
+            window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
           }
         } catch (_) {}
       }

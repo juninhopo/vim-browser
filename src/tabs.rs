@@ -8,13 +8,14 @@ use wry::{
 };
 
 use crate::{
-    DASHBOARD_HTML, HOME_URL, RUNTIME_JS, SIDEBAR_HTML, UserEvent,
-    ipc::{IpcMessage, TabSummary, TabsSnapshot, normalize_target},
+    DASHBOARD_HTML, HOME_URL, INSPECTOR_JS, RUNTIME_JS, SIDEBAR_HTML, UserEvent,
+    ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
 };
 
 pub const SIDEBAR_TAB_ID: usize = 0;
 const SIDEBAR_WIDTH_LOGICAL: f64 = 240.0;
+const IPC_TOKEN_PLACEHOLDER: &str = "__VIM_IPC_TOKEN__";
 
 pub struct Tab {
     pub id: usize,
@@ -26,6 +27,7 @@ pub struct Tab {
 }
 
 pub struct TabManager {
+    session_token: String,
     sidebar: WebView,
     sidebar_visible: bool,
     sidebar_focused: bool,
@@ -38,15 +40,18 @@ pub struct TabManager {
 
 impl TabManager {
     pub fn new(window: &Window, proxy: &EventLoopProxy<UserEvent>) -> wry::Result<Self> {
+        let session_token = generate_session_token();
+        let sidebar_token = session_token.clone();
         let sidebar_proxy = proxy.clone();
         let bounds = Self::sidebar_rect(window);
+        let sidebar_html = SIDEBAR_HTML.replace(IPC_TOKEN_PLACEHOLDER, &session_token);
 
         let sidebar = WebViewBuilder::new()
-            .with_html(SIDEBAR_HTML)
+            .with_html(sidebar_html)
             .with_bounds(bounds)
             .with_ipc_handler(move |req| {
                 let body = req.body();
-                match serde_json::from_str::<IpcMessage>(body) {
+                match parse_ipc(body, &sidebar_token) {
                     Ok(msg) => {
                         let _ = sidebar_proxy.send_event(UserEvent::Ipc {
                             tab_id: SIDEBAR_TAB_ID,
@@ -54,13 +59,14 @@ impl TabManager {
                         });
                     }
                     Err(err) => {
-                        eprintln!("invalid sidebar ipc message: {err} ({body})");
+                        eprintln!("rejected sidebar ipc message: {err}");
                     }
                 }
             })
             .build_as_child(window)?;
 
         Ok(Self {
+            session_token,
             sidebar,
             sidebar_visible: true,
             sidebar_focused: false,
@@ -126,19 +132,22 @@ impl TabManager {
         let target = normalize_target(url);
         let bounds = self.page_rect(window);
         let tab_proxy = proxy.clone();
+        let tab_token = self.session_token.clone();
+        let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
         let webview = WebViewBuilder::new()
             .with_url(&target)
             .with_bounds(bounds)
-            .with_initialization_script(RUNTIME_JS)
+            .with_initialization_script(runtime_js)
+            .with_initialization_script(INSPECTOR_JS)
             .with_ipc_handler(move |req| {
                 let body = req.body();
-                match serde_json::from_str::<IpcMessage>(body) {
+                match parse_ipc(body, &tab_token) {
                     Ok(msg) => {
                         let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
                     }
                     Err(err) => {
-                        eprintln!("invalid ipc message (tab {id}): {err} ({body})");
+                        eprintln!("rejected ipc message (tab {id}): {err}");
                     }
                 }
             })
@@ -444,18 +453,20 @@ impl TabManager {
 
         let bounds = self.page_rect(window);
         let tab_proxy = proxy.clone();
+        let dash_token = self.session_token.clone();
+        let dashboard_html = DASHBOARD_HTML.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
         let webview = WebViewBuilder::new()
-            .with_html(DASHBOARD_HTML)
+            .with_html(dashboard_html)
             .with_bounds(bounds)
             .with_ipc_handler(move |req| {
                 let body = req.body();
-                match serde_json::from_str::<IpcMessage>(body) {
+                match parse_ipc(body, &dash_token) {
                     Ok(msg) => {
                         let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
                     }
                     Err(err) => {
-                        eprintln!("invalid dashboard ipc message: {err} ({body})");
+                        eprintln!("rejected dashboard ipc message: {err}");
                     }
                 }
             })

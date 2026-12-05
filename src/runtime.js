@@ -60,6 +60,7 @@
     HINTS: "HINTS",
     FIND: "FIND",
     VISUAL: "VISUAL",
+    INSPECT: "INSPECT",
   };
 
   const HINT_ALPHABET = "sadfjklewcmpgh";
@@ -71,6 +72,7 @@
     open_image: "HINTS: OPEN IMG",
     copy_image_url: "HINTS: IMG URL",
     copy_link_url: "HINTS: LINK URL",
+    inspect_pick: "HINTS: INSPECT",
   };
 
   const state = {
@@ -92,14 +94,25 @@
     visual: {
       lineMode: false,
     },
+    inspectPickCb: null,
   };
+
+  const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+  const nativeIpc = window.ipc;
+  try {
+    Object.defineProperty(window, "ipc", {
+      value: undefined,
+      writable: false,
+      configurable: false,
+    });
+  } catch (_) {}
 
   let hud = null;
 
   function ipcSend(payload) {
     try {
-      if (window.ipc && typeof window.ipc.postMessage === "function") {
-        window.ipc.postMessage(JSON.stringify(payload));
+      if (nativeIpc && typeof nativeIpc.postMessage === "function") {
+        nativeIpc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
       }
     } catch (_) {
       // Ignore IPC errors during early document teardown.
@@ -333,6 +346,19 @@
       if (hud) hud.toastEl.style.display = "none";
     }, durationMs);
   }
+
+  // Bridge exposed to src/inspector.js.
+  window.__VIM_BROWSER_BRIDGE__ = {
+    ipcSend,
+    showToast,
+    setMode,
+    getMode: () => state.mode,
+    getHudHost: () => (hud ? hud.host : null),
+    startElementPicker: (cb) => {
+      state.inspectPickCb = cb;
+      startHints("inspect_pick");
+    },
+  };
 
   // Exposed hooks called by the Rust host.
   window.__VIM_BROWSER_TOAST__ = (msg, isError) => {
@@ -831,6 +857,45 @@
     return targets;
   }
 
+  function collectInspectableTargets() {
+    const selector = [
+      "h1, h2, h3, h4, h5, h6",
+      "p, li, blockquote, pre, code, table",
+      "a[href], button, input, textarea, select, form",
+      "img, svg, video, canvas, iframe",
+      "header, nav, main, section, article, aside, footer",
+      "div[id], div[class]",
+    ].join(",");
+
+    const nodes = document.querySelectorAll(selector);
+    const seen = [];
+    const targets = [];
+
+    for (const el of nodes) {
+      if (hud && (el === hud.host || hud.host.contains(el))) continue;
+      if (el.tagName && el.tagName.toLowerCase() === "vim-browser-inspector") continue;
+      if (!isVisible(el, 12)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= window.innerWidth * 0.98 && rect.height >= window.innerHeight * 0.98) {
+        continue;
+      }
+
+      const duplicate = seen.some(
+        (r) =>
+          Math.abs(r.left - rect.left) < 10 &&
+          Math.abs(r.top - rect.top) < 10 &&
+          Math.abs(r.width - rect.width) < 16 &&
+          Math.abs(r.height - rect.height) < 16
+      );
+      if (duplicate) continue;
+
+      seen.push(rect);
+      targets.push({ el, rect, meta: { kind: "inspect" } });
+      if (targets.length >= 160) break;
+    }
+    return targets;
+  }
+
   function svgToPngDataUrl(svgEl) {
     return new Promise((resolve, reject) => {
       try {
@@ -880,6 +945,14 @@
 
   function executeHintTarget(action, item) {
     const { el, meta } = item;
+
+    if (action === "inspect_pick") {
+      const cb = state.inspectPickCb;
+      state.inspectPickCb = null;
+      if (cb) cb(el);
+      else if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.open(el);
+      return;
+    }
 
     if (action === "click") {
       if (isEditable(el)) {
@@ -973,6 +1046,7 @@
     let rawTargets = [];
     if (action === "click") rawTargets = collectClickableTargets();
     else if (action === "copy_link_url" || action === "open_new_tab") rawTargets = collectLinkTargets();
+    else if (action === "inspect_pick") rawTargets = collectInspectableTargets();
     else rawTargets = collectImageTargets();
 
     if (rawTargets.length === 0) {
@@ -981,14 +1055,24 @@
           ? "clickable elements"
           : action === "copy_link_url" || action === "open_new_tab"
             ? "links"
-            : "images";
+            : action === "inspect_pick"
+              ? "inspectable elements"
+              : "images";
       showToast(`No visible ${label} found`);
+      if (action === "inspect_pick" && state.inspectPickCb) {
+        const cb = state.inspectPickCb;
+        state.inspectPickCb = null;
+        cb(null);
+      }
       return;
     }
 
     const codes = generateHintCodes(rawTargets.length);
     const isImageAction =
-      action === "copy_image" || action === "open_image" || action === "copy_image_url";
+      action === "copy_image" ||
+      action === "open_image" ||
+      action === "copy_image_url" ||
+      action === "inspect_pick";
 
     const frag = document.createDocumentFragment();
     const items = rawTargets.map((target, idx) => {
@@ -1057,6 +1141,7 @@
   }
 
   function cancelHints(returnToNormal = true) {
+    const wasInspectPick = state.hints && state.hints.action === "inspect_pick";
     if (hud && hud.hintsLayer) {
       hud.hintsLayer.innerHTML = "";
       hud.hintsLayer.style.display = "none";
@@ -1064,6 +1149,11 @@
     state.hints = null;
     if (returnToNormal && state.mode === MODES.HINTS) {
       setMode(MODES.NORMAL);
+    }
+    if (wasInspectPick && returnToNormal && state.inspectPickCb) {
+      const cb = state.inspectPickCb;
+      state.inspectPickCb = null;
+      cb(null);
     }
   }
 
@@ -1144,6 +1234,14 @@
       case "monitor":
       case "dashboard":
         ipcSend({ type: "open_dashboard" });
+        break;
+      case "inspect":
+      case "dev":
+      case "devtools":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+        break;
+      case "pick":
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.pickElement();
         break;
       case "r":
       case "reload":
@@ -1269,6 +1367,10 @@
         startHints("open_image");
       } else if (seq === "gm") {
         ipcSend({ type: "open_dashboard" });
+      } else if (seq === "gD") {
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+      } else if (seq === "gP") {
+        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.pickElement();
       } else if (seq === "gt") {
         if (explicitCount && explicitCount >= 1) {
           ipcSend({ type: "switch_tab", index: explicitCount - 1 });
@@ -1470,6 +1572,14 @@
   }
 
   function handleKeyDown(e) {
+    // Toggle Vim Inspector via Cmd+Option+I or F12 from any mode.
+    if ((e.metaKey && e.altKey && (e.key === "i" || e.key === "I")) || e.key === "F12") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+      return;
+    }
+
     // Global Ctrl pane shortcuts (Paty / tmux style) that work in every mode.
     if (e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === "h" || e.key === "H") {
@@ -1549,6 +1659,13 @@
 
     if (state.mode === MODES.VISUAL) {
       handleVisualKey(e);
+      return;
+    }
+
+    if (state.mode === MODES.INSPECT) {
+      if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
+        return;
+      }
       return;
     }
 
@@ -1773,6 +1890,7 @@
         .mode[data-mode="HINTS"] { background: #10b981; color: #052e16; }
         .mode[data-mode="FIND"] { background: #0e7490; color: #ecfeff; }
         .mode[data-mode="VISUAL"] { background: #be185d; color: #fdf2f8; }
+        .mode[data-mode="INSPECT"] { background: #14b8a6; color: #042f2e; }
         .tab-count {
           display: none;
           color: #34d399;
@@ -1896,6 +2014,8 @@
             <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
             <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
             <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
+            <tr><td>gD / Cmd+Opt+I</td><td>Toggle Vim DevTools Inspector</td></tr>
+            <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
             <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
             <tr><td>J / K (gT/gt)</td><td>Prev / next tab (2gt = tab 2, Cmd+1..9)</td></tr>
             <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
@@ -2086,7 +2206,8 @@
         state.mode === MODES.COMMAND ||
         state.mode === MODES.FIND ||
         state.mode === MODES.HINTS ||
-        state.mode === MODES.VISUAL
+        state.mode === MODES.VISUAL ||
+        state.mode === MODES.INSPECT
       ) {
         return;
       }
@@ -2102,7 +2223,8 @@
         state.mode === MODES.COMMAND ||
         state.mode === MODES.FIND ||
         state.mode === MODES.HINTS ||
-        state.mode === MODES.VISUAL
+        state.mode === MODES.VISUAL ||
+        state.mode === MODES.INSPECT
       ) {
         return;
       }
@@ -2111,7 +2233,8 @@
           state.mode === MODES.COMMAND ||
           state.mode === MODES.FIND ||
           state.mode === MODES.HINTS ||
-          state.mode === MODES.VISUAL
+          state.mode === MODES.VISUAL ||
+          state.mode === MODES.INSPECT
         ) {
           return;
         }

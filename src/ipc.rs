@@ -8,6 +8,37 @@ const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
+#[derive(Debug, Deserialize)]
+struct IpcEnvelope {
+    token: String,
+    #[serde(flatten)]
+    msg: IpcMessage,
+}
+
+/// Generates a random 128-bit hex token for authenticating IPC messages in this session.
+pub fn generate_session_token() -> String {
+    let mut bytes = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut bytes).is_ok() {
+            return bytes.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{:032x}", nanos ^ (std::process::id() as u128))
+}
+
+/// Parses and authenticates an IPC JSON payload against the current session token.
+pub fn parse_ipc(body: &str, expected_token: &str) -> Result<IpcMessage, String> {
+    let env: IpcEnvelope = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    if env.token != expected_token {
+        return Err("unauthorized ipc token".to_string());
+    }
+    Ok(env.msg)
+}
+
 /// Messages sent from the injected JS runtime to the Rust host via `window.ipc.postMessage`.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -116,6 +147,10 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 /// Downloads an image from an HTTP(S) URL, decodes it, and copies the bitmap to the system clipboard.
 /// Returns `(width, height)` on success.
 pub fn copy_image_from_url(url: &str, referer: Option<&str>) -> Result<(usize, usize), String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("only http/https image URLs are supported".to_string());
+    }
+
     let mut req = ureq::get(url).header("User-Agent", USER_AGENT);
     if let Some(ref_url) = referer {
         if !ref_url.is_empty() {
@@ -170,7 +205,7 @@ fn copy_image_bytes(bytes: &[u8]) -> Result<(usize, usize), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_target;
+    use super::{IpcMessage, normalize_target, parse_ipc};
 
     #[test]
     fn normalizes_urls_and_queries() {
@@ -181,5 +216,17 @@ mod tests {
             normalize_target("rust wry webview"),
             "https://duckduckgo.com/?q=rust+wry+webview"
         );
+    }
+
+    #[test]
+    fn rejects_invalid_ipc_token() {
+        let ok = parse_ipc(r#"{"token":"secret123","type":"quit"}"#, "secret123");
+        assert!(matches!(ok, Ok(IpcMessage::Quit)));
+
+        let bad = parse_ipc(r#"{"token":"wrong","type":"quit"}"#, "secret123");
+        assert!(bad.is_err());
+
+        let missing = parse_ipc(r#"{"type":"quit"}"#, "secret123");
+        assert!(missing.is_err());
     }
 }

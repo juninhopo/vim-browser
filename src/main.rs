@@ -13,6 +13,7 @@ use tao::{
 
 pub const HOME_URL: &str = "https://duckduckgo.com";
 pub const RUNTIME_JS: &str = include_str!("runtime.js");
+pub const INSPECTOR_JS: &str = include_str!("inspector.js");
 pub const SIDEBAR_HTML: &str = include_str!("sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("dashboard.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
