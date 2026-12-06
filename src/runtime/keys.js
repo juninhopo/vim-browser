@@ -1,0 +1,751 @@
+  // -------------------- COMMANDS & NORMAL MODE --------------------
+
+  function executeCommand(raw) {
+    const trimmed = raw.trim();
+    closePromptBar();
+    if (!trimmed) return;
+
+    if (state.cmdHistory[state.cmdHistory.length - 1] !== trimmed) {
+      state.cmdHistory.push(trimmed);
+      if (state.cmdHistory.length > 50) state.cmdHistory.shift();
+    }
+
+    const spaceIdx = trimmed.indexOf(" ");
+    const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+
+    switch (cmd) {
+      case "o":
+      case "open":
+        if (!arg) {
+          showToast("Usage: :open <url or query>");
+          return;
+        }
+        ipcSend({ type: "navigate", url: arg });
+        break;
+      case "tabnew":
+      case "tn":
+      case "t":
+        ipcSend({ type: "new_tab", url: arg || null, open_cmd: false });
+        break;
+      case "tabclose":
+      case "tc":
+        ipcSend({ type: "close_tab" });
+        break;
+      case "tabnext":
+        ipcSend({ type: "next_tab" });
+        break;
+      case "tabprev":
+        ipcSend({ type: "prev_tab" });
+        break;
+      case "sidebar":
+      case "sb":
+        ipcSend({ type: "toggle_sidebar" });
+        break;
+      case "stats":
+      case "mem":
+      case "top":
+      case "monitor":
+      case "dashboard":
+        ipcSend({ type: "open_dashboard" });
+        break;
+      case "inspect":
+      case "dev":
+      case "devtools":
+        if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+        else ipcSend({ type: "open_inspector", tab: null, focus: true });
+        break;
+      case "elements":
+      case "dom":
+        ipcSend({ type: "open_inspector", tab: "elements", focus: true });
+        break;
+      case "console":
+      case "con":
+        ipcSend({ type: "open_inspector", tab: "console", focus: true });
+        break;
+      case "network":
+      case "net":
+        ipcSend({ type: "open_inspector", tab: "network", focus: true });
+        break;
+      case "storage":
+        ipcSend({ type: "open_inspector", tab: "storage", focus: true });
+        break;
+      case "pick":
+        ipcSend({ type: "start_element_picker" });
+        break;
+      case "bm":
+      case "bookmark":
+        ipcSend({
+          type: "add_bookmark",
+          url: window.location.href,
+          title: document.title || window.location.href,
+          folder: arg,
+        });
+        break;
+      case "bookmarks":
+        ipcSend({ type: "request_library", kind: "bookmarks" });
+        break;
+      case "history":
+      case "hist":
+        ipcSend({ type: "request_library", kind: "history" });
+        break;
+      case "import-chrome":
+      case "import_chrome":
+        ipcSend({ type: "import_chrome_bookmarks" });
+        break;
+      case "settings":
+      case "config":
+      case "prefs":
+        ipcSend({ type: "open_settings" });
+        break;
+      case "r":
+      case "reload":
+        ipcSend({ type: "reload" });
+        break;
+      case "back":
+        ipcSend({ type: "go_back" });
+        break;
+      case "forward":
+        ipcSend({ type: "go_forward" });
+        break;
+      case "y":
+      case "yank":
+        yankUrl();
+        break;
+      case "h":
+      case "help":
+        toggleHelp(true);
+        break;
+      case "q":
+      case "quit":
+        ipcSend({ type: "quit" });
+        break;
+      default:
+        showToast(`Unknown command: :${cmd}`, 2200, true);
+    }
+  }
+
+  function handleNormalKey(e) {
+    if (e.altKey || e.metaKey) return;
+
+    if (e.ctrlKey) {
+      if (e.key === "o") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_back" });
+        resetBuffers();
+        return;
+      }
+      if (e.key === "i") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_forward" });
+        resetBuffers();
+        return;
+      }
+      if (e.key === "d") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, Math.round(window.innerHeight * 0.5));
+        resetBuffers();
+        return;
+      }
+      if (e.key === "u") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, -Math.round(window.innerHeight * 0.5));
+        resetBuffers();
+        return;
+      }
+      if (e.key === "[") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleHelp(false);
+        clearFindHighlights();
+        resetBuffers();
+        return;
+      }
+      return;
+    }
+
+    const key = e.key;
+    if (key === "Shift" || key === "Control" || key === "Alt" || key === "Meta") {
+      return;
+    }
+
+    if (key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toggleHelp(false);
+      clearFindHighlights();
+      state.find.query = "";
+      resetBuffers();
+      const active = getDeepActiveElement();
+      if (active && typeof active.blur === "function" && active !== document.body) {
+        active.blur();
+      }
+      return;
+    }
+
+    if (state.helpOpen) {
+      if (key === "?") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleHelp(false);
+        return;
+      }
+      if (key === "/") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (hud && hud.helpSearch) {
+          hud.helpSearch.focus();
+          hud.helpSearch.select();
+        }
+        return;
+      }
+      if (key === "j" && hud && hud.helpBody) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        hud.helpBody.scrollBy(0, 48);
+        return;
+      }
+      if (key === "k" && hud && hud.helpBody) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        hud.helpBody.scrollBy(0, -48);
+        return;
+      }
+    }
+
+    // Count prefix digits (1-9 to start, 0-9 to continue).
+    if (/^[0-9]$/.test(key) && state.keyBuffer === "") {
+      if (key !== "0" || state.countBuffer !== "") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        state.countBuffer += key;
+        scheduleBufferReset();
+        renderBuffers();
+        return;
+      }
+    }
+
+    // Multi-key sequences.
+    if (state.keyBuffer) {
+      const prefix = state.keyBuffer;
+      const seq = prefix + key;
+      const explicitCount = state.countBuffer ? parseInt(state.countBuffer, 10) : null;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      resetBuffers();
+
+      if (prefix === "m") {
+        if (/^[a-zA-Z0-9]$/.test(key)) {
+          ipcSend({
+            type: "set_quickmark",
+            key: key.toLowerCase(),
+            url: window.location.href,
+            title: document.title || window.location.href,
+          });
+        } else {
+          showToast("Quickmark key must be a-z or 0-9", 1800, true);
+        }
+        return;
+      }
+
+      if (prefix === "'" || prefix === '"') {
+        if (/^[a-zA-Z0-9]$/.test(key)) {
+          ipcSend({
+            type: "jump_quickmark",
+            key: key.toLowerCase(),
+            new_tab: prefix === '"',
+          });
+        } else {
+          showToast("Quickmark key must be a-z or 0-9", 1800, true);
+        }
+        return;
+      }
+
+      if (seq === "gg") {
+        scrollToEdge("top");
+      } else if (seq === "gi") {
+        focusFirstInput();
+      } else if (seq === "gh") {
+        ipcSend({ type: "request_library", kind: "history" });
+      } else if (seq === "gI") {
+        startHints("open_image");
+      } else if (seq === "gm") {
+        ipcSend({ type: "open_dashboard" });
+      } else if (seq === "g,") {
+        ipcSend({ type: "open_settings" });
+      } else if (seq === "gD") {
+        if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+        else ipcSend({ type: "open_inspector", tab: null, focus: true });
+      } else if (seq === "gP") {
+        ipcSend({ type: "start_element_picker" });
+      } else if (seq === "gt") {
+        if (explicitCount && explicitCount >= 1) {
+          ipcSend({ type: "switch_tab", index: explicitCount - 1 });
+        } else {
+          ipcSend({ type: "next_tab" });
+        }
+      } else if (seq === "gT") {
+        ipcSend({ type: "prev_tab" });
+      } else if (seq === "yy") {
+        yankUrl();
+      } else if (seq === "yi") {
+        startHints("copy_image");
+      } else if (seq === "yI") {
+        startHints("copy_image_url");
+      } else if (seq === "yl") {
+        startHints("copy_link_url");
+      } else {
+        showToast(`Unbound: ${seq}`, 1200);
+      }
+      return;
+    }
+
+    if (key === "g" || key === "y" || key === "m" || key === "'" || key === '"') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.keyBuffer = key;
+      scheduleBufferReset();
+      renderBuffers();
+      return;
+    }
+
+    const count = consumeCount(1);
+    const step = 80 * count;
+
+    switch (key) {
+      case "f":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        startHints("click");
+        break;
+      case "F":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        startHints("open_new_tab");
+        break;
+      case "I":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        startHints("open_image");
+        break;
+      case "b":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "request_library", kind: "bookmarks" });
+        break;
+      case "B":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({
+          type: "add_bookmark",
+          url: window.location.href,
+          title: document.title || window.location.href,
+          folder: "",
+        });
+        break;
+      case "t":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "new_tab", url: null, open_cmd: false });
+        break;
+      case "x":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "close_tab" });
+        break;
+      case "X":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "reopen_tab" });
+        break;
+      case "J":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "prev_tab" });
+        break;
+      case "K":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "next_tab" });
+        break;
+      case "/":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        openFindBar();
+        break;
+      case "n":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        stepFind(1);
+        break;
+      case "N":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        stepFind(-1);
+        break;
+      case "v":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        enterVisualMode(false);
+        break;
+      case "V":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        enterVisualMode(true);
+        break;
+      case "j":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, step);
+        resetBuffers();
+        break;
+      case "k":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, -step);
+        resetBuffers();
+        break;
+      case "h":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(-step, 0);
+        resetBuffers();
+        break;
+      case "l":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(step, 0);
+        resetBuffers();
+        break;
+      case "d":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, Math.round(window.innerHeight * 0.5) * count);
+        resetBuffers();
+        break;
+      case "u":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollByDelta(0, -Math.round(window.innerHeight * 0.5) * count);
+        resetBuffers();
+        break;
+      case "G":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        scrollToEdge("bottom");
+        resetBuffers();
+        break;
+      case "H":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_back" });
+        resetBuffers();
+        break;
+      case "L":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_forward" });
+        resetBuffers();
+        break;
+      case "r":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "reload" });
+        resetBuffers();
+        break;
+      case "o":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openCommandBar("open ");
+        break;
+      case "O":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openCommandBar(`open ${window.location.href}`);
+        break;
+      case ":":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openCommandBar("");
+        break;
+      case ">":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (state.inspectorOpen) {
+          // Grow page = shrink bottom Inspector split.
+          ipcSend({ type: "resize_inspector", delta_pct: -8 });
+        } else {
+          // Grow page = shrink left sidebar.
+          ipcSend({ type: "resize_sidebar", delta: -30 });
+        }
+        break;
+      case "<":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (state.inspectorOpen) {
+          // Shrink page = grow bottom Inspector split.
+          ipcSend({ type: "resize_inspector", delta_pct: 8 });
+        } else {
+          // Shrink page = grow left sidebar.
+          ipcSend({ type: "resize_sidebar", delta: 30 });
+        }
+        break;
+      case "=":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        if (state.inspectorOpen) {
+          ipcSend({ type: "resize_inspector", delta_pct: 0 });
+        } else {
+          ipcSend({ type: "resize_sidebar", delta: 0 });
+        }
+        break;
+      case "?":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleHelp();
+        resetBuffers();
+        break;
+      default:
+        resetBuffers();
+        break;
+    }
+  }
+
+  function handleKeyDown(e) {
+    // Toggle Vim Inspector via Cmd+Option+I or F12 from any mode.
+    if ((e.metaKey && e.altKey && (e.key === "i" || e.key === "I")) || e.key === "F12") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+      else ipcSend({ type: "open_inspector", tab: null, focus: true });
+      return;
+    }
+
+    // Global Ctrl pane shortcuts (Paty / tmux style) that work in every mode.
+    if (e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === "h" || e.key === "H") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "focus_sidebar" });
+        return;
+      }
+      if (e.key === "j" || e.key === "J") {
+        if (state.inspectorOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          ipcSend({ type: "focus_inspector" });
+          return;
+        }
+      }
+      if (e.key === "b" || e.key === "B") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "toggle_sidebar" });
+        return;
+      }
+    }
+
+    // Global macOS shortcuts that work in every mode.
+    if (e.metaKey && !e.altKey && !e.ctrlKey) {
+      if (e.key === ",") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "open_settings" });
+        return;
+      }
+      if (e.key === "[" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_back" });
+        return;
+      }
+      if (e.key === "]" || e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "go_forward" });
+        return;
+      }
+      if (e.key === "t" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "new_tab", url: null, open_cmd: false });
+        return;
+      }
+      if (e.key === "T" && e.shiftKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "reopen_tab" });
+        return;
+      }
+      if (e.key === "w") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "close_tab" });
+        return;
+      }
+      if (e.key === "f") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openFindBar();
+        return;
+      }
+      if (/^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
+        return;
+      }
+    }
+
+    if (state.mode === MODES.PICKER) {
+      return;
+    }
+
+    if (state.helpOpen && hud && document.activeElement === hud.host) {
+      // Allow typing directly inside the Help modal's `/` search input.
+      return;
+    }
+
+    if (state.mode === MODES.COMMAND || state.mode === MODES.FIND) {
+      // If the page stole focus away from our Shadow DOM prompt input, exit prompt mode
+      // so Escape and Normal/Insert keys never get stuck.
+      if (!hud || document.activeElement !== hud.host) {
+        closePromptBar();
+      } else {
+        return;
+      }
+    }
+
+    if (state.mode === MODES.HINTS) {
+      handleHintsKey(e);
+      return;
+    }
+
+    if (state.mode === MODES.VISUAL) {
+      handleVisualKey(e);
+      return;
+    }
+
+    if (state.mode === MODES.INSPECT) {
+      if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
+        return;
+      }
+      return;
+    }
+
+    const active = getDeepActiveElement();
+    if (isEditable(active)) {
+      if (!state.allowInsert) {
+        if (typeof active.blur === "function") active.blur();
+        setMode(MODES.NORMAL);
+      } else {
+        if (state.mode !== MODES.INSERT) {
+          setMode(MODES.INSERT);
+        }
+        if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          state.allowInsert = false;
+          if (typeof active.blur === "function") active.blur();
+          setMode(MODES.NORMAL);
+        }
+        return;
+      }
+    } else if (state.mode === MODES.INSERT) {
+      state.allowInsert = false;
+      setMode(MODES.NORMAL);
+    }
+
+    handleNormalKey(e);
+  }
+
+  function updateScrollIndicator() {
+    if (!hud) return;
+    const root = document.scrollingElement || document.documentElement;
+    if (!root) {
+      hud.scrollEl.textContent = "ALL";
+      return;
+    }
+    const maxScroll = root.scrollHeight - window.innerHeight;
+    if (maxScroll <= 1) {
+      hud.scrollEl.textContent = "ALL";
+    } else if (root.scrollTop <= 1) {
+      hud.scrollEl.textContent = "TOP";
+    } else if (root.scrollTop >= maxScroll - 1) {
+      hud.scrollEl.textContent = "BOT";
+    } else {
+      const pct = Math.round((root.scrollTop / maxScroll) * 100);
+      hud.scrollEl.textContent = `${pct}%`;
+    }
+  }
+
+  function renderBuffers() {
+    if (!hud) return;
+    if (state.mode === MODES.HINTS && state.hints) {
+      hud.keysEl.textContent = state.hints.typed.toUpperCase();
+    } else {
+      hud.keysEl.textContent = state.countBuffer + state.keyBuffer;
+    }
+  }
+
+  function renderTabs() {
+    if (!hud) return;
+    const { tabs, active } = state.tabs;
+    if (!tabs || tabs.length <= 1) {
+      hud.tabCountEl.style.display = "none";
+      return;
+    }
+
+    hud.tabCountEl.textContent = `[${active + 1}/${tabs.length}]`;
+    hud.tabCountEl.style.display = "inline-block";
+  }
+
+  function renderHud() {
+    if (!hud) return;
+    if (state.mode === MODES.HINTS && state.hints) {
+      hud.modeEl.textContent = HINT_ACTION_LABELS[state.hints.action] || "HINTS";
+    } else if (state.mode === MODES.VISUAL && state.visual.lineMode) {
+      hud.modeEl.textContent = "V-LINE";
+    } else {
+      hud.modeEl.textContent = state.mode;
+    }
+    hud.modeEl.dataset.mode = state.mode;
+    hud.urlEl.textContent = window.location.href;
+    renderBuffers();
+    renderFindIndicator();
+    updateScrollIndicator();
+  }
+
+  function syncTitleAndUrl() {
+    if (hud) {
+      hud.urlEl.textContent = window.location.href;
+    }
+    ipcSend({
+      type: "update_meta",
+      title: document.title || window.location.hostname || window.location.href,
+      url: window.location.href,
+    });
+  }
+

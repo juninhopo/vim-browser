@@ -1,0 +1,854 @@
+  function mountHud() {
+    if (hud && hud.host && document.documentElement && document.documentElement.contains(hud.host)) {
+      return;
+    }
+    if (!document.documentElement) return;
+
+    const host = document.createElement("vim-browser-hud");
+    host.setAttribute("popover", "manual");
+    host.style.cssText =
+      "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: none; background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none;";
+    const shadow = host.attachShadow({ mode: "closed" });
+
+    shadow.innerHTML = `
+      <style>
+        *, *::before, *::after {
+          box-sizing: border-box;
+          font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+          -webkit-font-smoothing: antialiased;
+          -moz-osx-font-smoothing: grayscale;
+        }
+        .hud-root {
+          font-size: 12px;
+          line-height: 1.4;
+          color: #e5e7eb;
+        }
+        .hints-layer {
+          display: none;
+          position: fixed;
+          inset: 0;
+          pointer-events: none;
+        }
+        .hint-box {
+          position: fixed;
+          border: 2px solid rgba(56, 189, 248, 0.85);
+          background: rgba(56, 189, 248, 0.08);
+          border-radius: 3px;
+          pointer-events: none;
+        }
+        .hint-badge {
+          position: fixed;
+          background: #facc15;
+          color: #111827;
+          border: 1px solid #a16207;
+          border-radius: 3px;
+          padding: 1px 5px;
+          font-size: 11px;
+          font-weight: 700;
+          line-height: 1.25;
+          letter-spacing: 0.03em;
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+          pointer-events: none;
+        }
+        .hint-badge-img {
+          background: #38bdf8;
+          color: #082f49;
+          border-color: #0284c7;
+        }
+        .hint-matched {
+          opacity: 0.38;
+        }
+        .dock {
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          display: flex;
+          flex-direction: column;
+          pointer-events: none;
+        }
+        .tab-strip {
+          display: none;
+          pointer-events: auto;
+          align-items: center;
+          gap: 4px;
+          height: 24px;
+          padding: 0 8px;
+          background: rgba(11, 13, 18, 0.96);
+          border-top: 1px solid #232834;
+          overflow-x: auto;
+          scrollbar-width: none;
+          user-select: none;
+        }
+        .tab-strip::-webkit-scrollbar { display: none; }
+        .tab-item {
+          appearance: none;
+          border: 1px solid transparent;
+          background: transparent;
+          color: #9ca3af;
+          font: inherit;
+          font-size: 11px;
+          padding: 2px 8px;
+          border-radius: 3px;
+          max-width: 210px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .tab-item:hover {
+          color: #e5e7eb;
+          background: rgba(255, 255, 255, 0.06);
+        }
+        .tab-active {
+          color: #f9fafb;
+          background: #1f2937;
+          border-color: #374151;
+          font-weight: 600;
+        }
+        .bar {
+          pointer-events: auto;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          height: 28px;
+          padding: 0 10px;
+          background: rgba(13, 17, 26, 0.97);
+          border-top: 1px solid #1e2636;
+          user-select: none;
+        }
+        .mode {
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.05em;
+          padding: 3px 7px;
+          border-radius: 3px;
+          line-height: 1;
+          flex-shrink: 0;
+        }
+        .mode[data-mode="NORMAL"] { background: #059669; color: #ecfdf5; }
+        .mode[data-mode="INSERT"] { background: #b45309; color: #fffbeb; }
+        .mode[data-mode="COMMAND"] { background: #0284c7; color: #f0f9ff; }
+        .mode[data-mode="HINTS"] { background: #10b981; color: #052e16; }
+        .mode[data-mode="FIND"] { background: #0e7490; color: #ecfeff; }
+        .mode[data-mode="VISUAL"] { background: #be185d; color: #fdf2f8; }
+        .mode[data-mode="INSPECT"] { background: #14b8a6; color: #042f2e; }
+        .mode[data-mode="PICKER"] { background: #0284c7; color: #f0f9ff; }
+        .picker-wrap {
+          display: none;
+          pointer-events: auto;
+          position: fixed;
+          inset: 0;
+          background: rgba(9, 12, 18, 0.62);
+          align-items: flex-start;
+          justify-content: center;
+          padding-top: 10vh;
+        }
+        .picker-box {
+          width: min(680px, 88vw);
+          max-height: 70vh;
+          background: #0d111a;
+          border: 1px solid #26354d;
+          border-radius: 10px;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72);
+        }
+        .picker-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 14px;
+          background: #101521;
+          border-bottom: 1px solid #1e2738;
+        }
+        .picker-title-head {
+          font-size: 11px;
+          font-weight: 700;
+          color: #34d399;
+          letter-spacing: 0.05em;
+        }
+        .picker-count {
+          font-size: 11px;
+          color: #64748b;
+        }
+        .picker-input-wrap {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 14px;
+          background: #090c12;
+          border-bottom: 1px solid #1e2738;
+        }
+        .picker-prefix {
+          color: #38bdf8;
+          font-weight: 700;
+        }
+        .picker-input {
+          flex: 1;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: #f9fafb;
+          font: inherit;
+          font-size: 13px;
+        }
+        .picker-list {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 6px;
+        }
+        .picker-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 7px 10px;
+          border-radius: 6px;
+          cursor: pointer;
+          border: 1px solid transparent;
+        }
+        .picker-row:hover {
+          background: rgba(255, 255, 255, 0.04);
+        }
+        .picker-row.selected {
+          background: rgba(16, 185, 129, 0.16);
+          border-color: rgba(52, 211, 153, 0.55);
+        }
+        .picker-badge {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 2px 6px;
+          border-radius: 4px;
+          background: #182233;
+          color: #93c5fd;
+          max-width: 110px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .picker-badge-qm {
+          background: #064e3b;
+          color: #34d399;
+        }
+        .picker-badge-hist {
+          background: #16222c;
+          color: #38bdf8;
+        }
+        .picker-meta {
+          flex: 1;
+          min-width: 0;
+        }
+        .picker-title {
+          font-size: 12px;
+          color: #f3f4f6;
+          font-weight: 500;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .picker-url {
+          font-size: 10px;
+          color: #64748b;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          margin-top: 1px;
+        }
+        .picker-empty {
+          padding: 20px 14px;
+          text-align: center;
+          color: #64748b;
+          font-size: 12px;
+        }
+        .picker-foot {
+          display: flex;
+          justify-content: space-between;
+          padding: 7px 14px;
+          background: #101521;
+          border-top: 1px solid #1e2738;
+          font-size: 10px;
+          color: #64748b;
+        }
+        .picker-foot kbd {
+          color: #34d399;
+          font-family: inherit;
+          font-weight: 600;
+        }
+        .tab-count {
+          display: none;
+          color: #34d399;
+          font-size: 11px;
+          font-weight: 600;
+          flex-shrink: 0;
+        }
+        .url {
+          flex: 1;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          color: #94a3b8;
+        }
+        .cmd-wrap {
+          display: none;
+          flex: 1;
+          align-items: center;
+          gap: 4px;
+          min-width: 0;
+        }
+        .cmd-prefix {
+          color: #34d399;
+          font-weight: 700;
+        }
+        .cmd-prefix[data-mode="FIND"] {
+          color: #38bdf8;
+        }
+        .cmd-input {
+          flex: 1;
+          min-width: 0;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: #f9fafb;
+          font: inherit;
+          padding: 0;
+        }
+        .toast {
+          display: none;
+          color: #34d399;
+          max-width: 42vw;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .toast[data-error="true"] {
+          color: #f87171;
+        }
+        .find-count {
+          display: none;
+          color: #22d3ee;
+          font-size: 11px;
+          flex-shrink: 0;
+        }
+        .keys {
+          color: #fbbf24;
+          min-width: 24px;
+          text-align: right;
+          flex-shrink: 0;
+        }
+        .scroll {
+          color: #9ca3af;
+          min-width: 36px;
+          text-align: right;
+          flex-shrink: 0;
+        }
+        .help {
+          display: none;
+          flex-direction: column;
+          pointer-events: auto;
+          position: fixed;
+          right: 14px;
+          bottom: 42px;
+          width: 520px;
+          max-height: 75vh;
+          background: #0d111a;
+          border: 1px solid #233044;
+          border-radius: 8px;
+          color: #e5e7eb;
+          box-shadow: 0 16px 42px rgba(0, 0, 0, 0.72);
+          overflow: hidden;
+        }
+        .help-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 12px 16px 8px 16px;
+          border-bottom: 1px solid #1b2333;
+          flex-shrink: 0;
+        }
+        .help h3 {
+          margin: 0;
+          font-size: 12px;
+          font-weight: 700;
+          color: #34d399;
+          letter-spacing: 0.05em;
+        }
+        .help-hint {
+          font-size: 10px;
+          color: #64748b;
+        }
+        .help-body {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 10px 16px;
+        }
+        .help table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 12px;
+          line-height: 1.5;
+        }
+        .help td {
+          padding: 4px 0;
+          vertical-align: top;
+        }
+        .help td:first-child {
+          width: 172px;
+          padding-right: 18px;
+          color: #38bdf8;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+        .help td:last-child {
+          color: #d1d5db;
+        }
+        .help-empty {
+          display: none;
+          padding: 14px 0;
+          text-align: center;
+          color: #64748b;
+          font-size: 11px;
+        }
+        .help-search-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 12px;
+          background: #090c12;
+          border-top: 1px solid #1e2738;
+          flex-shrink: 0;
+        }
+        .help-search-prefix {
+          color: #34d399;
+          font-weight: 700;
+        }
+        .help-search {
+          flex: 1;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: #f9fafb;
+          font: inherit;
+          font-size: 12px;
+        }
+      </style>
+      <div class="hud-root">
+        <div class="hints-layer" id="hintsLayer"></div>
+        <div class="picker-wrap" id="pickerWrap">
+          <div class="picker-box">
+            <div class="picker-head">
+              <span class="picker-title-head" id="pickerTitle">BOOKMARKS</span>
+              <span class="picker-count" id="pickerCount">0 items</span>
+            </div>
+            <div class="picker-input-wrap">
+              <span class="picker-prefix">&gt;</span>
+              <input class="picker-input" id="pickerInput" type="text" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="picker-list" id="pickerList"></div>
+            <div class="picker-foot">
+              <span><kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> new tab · <kbd>Ctrl+d</kbd> delete</span>
+              <span><kbd>Ctrl+n/p</kbd> or <kbd>↑/↓</kbd> move · <kbd>Esc</kbd> close</span>
+            </div>
+          </div>
+        </div>
+        <div class="help" id="help">
+          <div class="help-head">
+            <h3>VIM-BROWSER — KEYBINDINGS</h3>
+            <span class="help-hint">/ search · Esc close</span>
+          </div>
+          <div class="help-body" id="helpBody">
+            <table id="helpTable">
+              <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
+              <tr><td>yi / I / yI</td><td>Copy image / open image / copy image URL</td></tr>
+              <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
+              <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
+              <tr><td>Ctrl-j / Ctrl-k</td><td>Focus bottom Inspector / back up to page</td></tr>
+              <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
+              <tr><td>&lt; / &gt; / =</td><td>Resize sidebar or Inspector (shrink / grow / reset)</td></tr>
+              <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
+              <tr><td>g, / Cmd+, / :config</td><td>Open Settings (search engine, homepage, Chrome import)</td></tr>
+              <tr><td>b / B / gh</td><td>Bookmarks picker / bookmark page / history picker</td></tr>
+              <tr><td>m&lt;k&gt; / '&lt;k&gt; / "&lt;k&gt;</td><td>Set quickmark / jump / jump in new tab</td></tr>
+              <tr><td>:import-chrome</td><td>Import bookmarks from Google Chrome</td></tr>
+              <tr><td>gD / :net / :con</td><td>Open Inspector (or directly Network/Console)</td></tr>
+              <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
+              <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
+              <tr><td>J / K (gT/gt)</td><td>Prev / next tab (in sidebar: reorder tabs)</td></tr>
+              <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
+              <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>
+              <tr><td>j / k / h / l</td><td>Scroll (supports count, e.g. 5j)</td></tr>
+              <tr><td>d / u / gg / G</td><td>Half-page down/up / top / bottom</td></tr>
+              <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
+              <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
+              <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>
+              <tr><td>gi / Esc / ?</td><td>Focus input / NORMAL mode / toggle help</td></tr>
+            </table>
+            <div class="help-empty" id="helpEmpty">No matching keybindings</div>
+          </div>
+          <div class="help-search-wrap">
+            <span class="help-search-prefix">/</span>
+            <input class="help-search" id="helpSearch" type="text" placeholder="Press / to search commands..." spellcheck="false" autocomplete="off" />
+          </div>
+        </div>
+        <div class="dock">
+          <div class="tab-strip" id="tabStrip"></div>
+          <div class="bar">
+            <span class="mode" id="mode" data-mode="NORMAL">NORMAL</span>
+            <span class="tab-count" id="tabCount"></span>
+            <span class="url" id="url"></span>
+            <div class="cmd-wrap" id="cmdWrap">
+              <span class="cmd-prefix" id="cmdPrefix">:</span>
+              <input class="cmd-input" id="cmdInput" type="text" spellcheck="false" autocomplete="off" />
+            </div>
+            <span class="toast" id="toast"></span>
+            <span class="find-count" id="findCount"></span>
+            <span class="keys" id="keys"></span>
+            <span class="scroll" id="scroll">TOP</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const pickerWrap = shadow.getElementById("pickerWrap");
+    const pickerInput = shadow.getElementById("pickerInput");
+    pickerWrap.addEventListener("click", (e) => {
+      if (e.target === pickerWrap) closeLibraryPicker();
+    });
+    pickerInput.addEventListener("input", () => {
+      filterPicker(pickerInput.value);
+    });
+    pickerInput.addEventListener("keydown", (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        closeLibraryPicker();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        openPickedItem(e.shiftKey || e.metaKey || e.ctrlKey);
+        return;
+      }
+      if (e.key === "ArrowDown" || (e.ctrlKey && (e.key === "n" || e.key === "j")) || (e.key === "Tab" && !e.shiftKey)) {
+        e.preventDefault();
+        if (state.picker && state.picker.filtered.length > 0) {
+          state.picker.cursor = (state.picker.cursor + 1) % state.picker.filtered.length;
+          renderPicker();
+        }
+        return;
+      }
+      if (e.key === "ArrowUp" || (e.ctrlKey && (e.key === "p" || e.key === "k")) || (e.key === "Tab" && e.shiftKey)) {
+        e.preventDefault();
+        if (state.picker && state.picker.filtered.length > 0) {
+          state.picker.cursor =
+            (state.picker.cursor - 1 + state.picker.filtered.length) % state.picker.filtered.length;
+          renderPicker();
+        }
+        return;
+      }
+      if (e.ctrlKey && (e.key === "d" || e.key === "D")) {
+        e.preventDefault();
+        deletePickedItem();
+      }
+    });
+
+    const helpSearch = shadow.getElementById("helpSearch");
+    helpSearch.addEventListener("input", () => {
+      filterHelpRows(helpSearch.value);
+    });
+    helpSearch.addEventListener("keydown", (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        if (helpSearch.value) {
+          helpSearch.value = "";
+          filterHelpRows("");
+          helpSearch.blur();
+        } else {
+          helpSearch.blur();
+          toggleHelp(false);
+        }
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        helpSearch.blur();
+      }
+    });
+
+    const cmdInput = shadow.getElementById("cmdInput");
+
+    cmdInput.addEventListener("blur", () => {
+      if (state.mode !== MODES.COMMAND && state.mode !== MODES.FIND) return;
+      // Guard against pages (like DuckDuckGo) auto-focusing their search input right after
+      // a new tab opens `:open `. Reclaim focus briefly; otherwise close the prompt cleanly.
+      if (Date.now() - (state.promptOpenedAt || 0) < 600) {
+        setTimeout(() => {
+          if (state.mode === MODES.COMMAND || state.mode === MODES.FIND) {
+            cmdInput.focus();
+            const len = cmdInput.value.length;
+            cmdInput.setSelectionRange(len, len);
+          }
+        }, 0);
+        return;
+      }
+      closePromptBar();
+    });
+
+    cmdInput.addEventListener("input", () => {
+      if (state.mode === MODES.FIND) {
+        runFind(cmdInput.value, true);
+      }
+    });
+
+    cmdInput.addEventListener("keydown", (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        if (state.mode === MODES.FIND) {
+          clearFindHighlights();
+          state.find.query = "";
+        }
+        closePromptBar();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (state.mode === MODES.FIND) {
+          const q = cmdInput.value;
+          closePromptBar();
+          if (q) {
+            runFind(q, true);
+            if (state.find.ranges.length === 0) {
+              showToast(`Pattern not found: ${q}`, 2200, true);
+            }
+          }
+        } else {
+          executeCommand(cmdInput.value);
+        }
+        return;
+      }
+      if (state.mode === MODES.COMMAND) {
+        if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+          if (state.cmdHistory.length === 0) return;
+          e.preventDefault();
+          if (state.cmdHistoryIdx === -1) {
+            state.cmdHistoryIdx = state.cmdHistory.length - 1;
+          } else if (state.cmdHistoryIdx > 0) {
+            state.cmdHistoryIdx--;
+          }
+          cmdInput.value = state.cmdHistory[state.cmdHistoryIdx];
+          cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+          return;
+        }
+        if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+          if (state.cmdHistoryIdx === -1) return;
+          e.preventDefault();
+          if (state.cmdHistoryIdx < state.cmdHistory.length - 1) {
+            state.cmdHistoryIdx++;
+            cmdInput.value = state.cmdHistory[state.cmdHistoryIdx];
+          } else {
+            state.cmdHistoryIdx = -1;
+            cmdInput.value = "";
+          }
+          cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+        }
+      }
+    });
+
+    document.documentElement.appendChild(host);
+    try {
+      if (typeof host.showPopover === "function") host.showPopover();
+    } catch (_) {}
+    hud = {
+      host,
+      hintsLayer: shadow.getElementById("hintsLayer"),
+      tabStrip: shadow.getElementById("tabStrip"),
+      tabCountEl: shadow.getElementById("tabCount"),
+      modeEl: shadow.getElementById("mode"),
+      urlEl: shadow.getElementById("url"),
+      cmdWrap: shadow.getElementById("cmdWrap"),
+      cmdPrefix: shadow.getElementById("cmdPrefix"),
+      cmdInput,
+      toastEl: shadow.getElementById("toast"),
+      findEl: shadow.getElementById("findCount"),
+      keysEl: shadow.getElementById("keys"),
+      scrollEl: shadow.getElementById("scroll"),
+      helpEl: shadow.getElementById("help"),
+      helpBody: shadow.getElementById("helpBody"),
+      helpTable: shadow.getElementById("helpTable"),
+      helpEmpty: shadow.getElementById("helpEmpty"),
+      helpSearch,
+      pickerWrap,
+      pickerTitle: shadow.getElementById("pickerTitle"),
+      pickerCount: shadow.getElementById("pickerCount"),
+      pickerInput,
+      pickerList: shadow.getElementById("pickerList"),
+    };
+    renderHud();
+    renderTabs();
+  }
+
+  function hookHistory() {
+    const origPush = history.pushState;
+    const origReplace = history.replaceState;
+    history.pushState = function (...args) {
+      const res = origPush.apply(this, args);
+      syncTitleAndUrl();
+      return res;
+    };
+    history.replaceState = function (...args) {
+      const res = origReplace.apply(this, args);
+      syncTitleAndUrl();
+      return res;
+    };
+    window.addEventListener("popstate", syncTitleAndUrl);
+    window.addEventListener("hashchange", syncTitleAndUrl);
+  }
+
+  function ensureHudOnTop() {
+    if (!hud || !hud.host || !document.documentElement) return;
+    if (document.documentElement.lastElementChild !== hud.host) {
+      document.documentElement.appendChild(hud.host);
+    }
+  }
+
+  window.addEventListener("message", (ev) => {
+    const data = ev.data;
+    if (!data || data.__vimBrowserKey !== true) return;
+    window.focus();
+    handleKeyDown({
+      key: data.key,
+      ctrlKey: Boolean(data.ctrlKey),
+      metaKey: Boolean(data.metaKey),
+      altKey: Boolean(data.altKey),
+      shiftKey: Boolean(data.shiftKey),
+      preventDefault() {},
+      stopImmediatePropagation() {},
+    });
+  });
+
+  window.addEventListener("keydown", handleKeyDown, true);
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (state.mode === MODES.HINTS) cancelHints(true);
+      updateScrollIndicator();
+    },
+    { passive: true }
+  );
+  window.addEventListener("resize", () => {
+    if (state.mode === MODES.HINTS) cancelHints(true);
+  });
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      // Allow any input focus triggered by a user click (including wrapper divs that
+      // programmatically focus an inner <input>/<textarea>, like Google Search).
+      const target = e.composedPath ? e.composedPath()[0] : e.target;
+      if (hud && (target === hud.host || hud.host.contains(target))) return;
+      state.allowInsert = true;
+      state.lastClickAt = Date.now();
+    },
+    true
+  );
+  window.addEventListener(
+    "focusin",
+    () => {
+      if (
+        state.mode === MODES.COMMAND ||
+        state.mode === MODES.FIND ||
+        state.mode === MODES.HINTS ||
+        state.mode === MODES.VISUAL ||
+        state.mode === MODES.INSPECT ||
+        state.mode === MODES.PICKER
+      ) {
+        return;
+      }
+      const active = getDeepActiveElement();
+      if (isEditable(active)) {
+        if (!state.allowInsert) {
+          // Block page autofocus on load: user must explicitly pick an input (f, gi, or click).
+          if (typeof active.blur === "function") active.blur();
+          setMode(MODES.NORMAL);
+        } else {
+          setMode(MODES.INSERT);
+        }
+      } else {
+        setMode(MODES.NORMAL);
+      }
+    },
+    true
+  );
+  window.addEventListener(
+    "focusout",
+    () => {
+      if (
+        state.mode === MODES.COMMAND ||
+        state.mode === MODES.FIND ||
+        state.mode === MODES.HINTS ||
+        state.mode === MODES.VISUAL ||
+        state.mode === MODES.INSPECT ||
+        state.mode === MODES.PICKER
+      ) {
+        return;
+      }
+      setTimeout(() => {
+        if (
+          state.mode === MODES.COMMAND ||
+          state.mode === MODES.FIND ||
+          state.mode === MODES.HINTS ||
+          state.mode === MODES.VISUAL ||
+          state.mode === MODES.INSPECT
+        ) {
+          return;
+        }
+        const active = getDeepActiveElement();
+        if (isEditable(active) && state.allowInsert) {
+          setMode(MODES.INSERT);
+        } else {
+          if (Date.now() - (state.lastClickAt || 0) > 250) {
+            state.allowInsert = false;
+          }
+          setMode(MODES.NORMAL);
+        }
+      }, 0);
+    },
+    true
+  );
+
+  hookHistory();
+
+  function onReady() {
+    mountHud();
+    syncTitleAndUrl();
+    ipcSend({ type: "ready" });
+
+    // Blur any HTML autofocus input so every page always starts in NORMAL mode.
+    if (!state.allowInsert) {
+      const active = getDeepActiveElement();
+      if (isEditable(active) && typeof active.blur === "function") {
+        active.blur();
+      }
+      setMode(MODES.NORMAL);
+    }
+
+    // Keep HUD last in documentElement so sticky banners cannot paint over our status bar.
+    if (document.documentElement && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => ensureHudOnTop());
+      obs.observe(document.documentElement, { childList: true });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onReady, { once: true });
+  } else {
+    onReady();
+  }
+})();

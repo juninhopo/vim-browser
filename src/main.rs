@@ -18,12 +18,26 @@ use tao::{
 };
 
 pub const HOME_URL: &str = "https://duckduckgo.com";
-pub const RUNTIME_JS: &str = include_str!("runtime.js");
-pub const INSPECTOR_JS: &str = include_str!("inspector.js");
-pub const INSPECTOR_HTML: &str = include_str!("inspector.html");
-pub const SIDEBAR_HTML: &str = include_str!("sidebar.html");
-pub const DASHBOARD_HTML: &str = include_str!("dashboard.html");
-pub const SETTINGS_HTML: &str = include_str!("settings.html");
+pub const RUNTIME_JS: &str = concat!(
+    include_str!("runtime/core.js"),
+    "\n",
+    include_str!("runtime/picker.js"),
+    "\n",
+    include_str!("runtime/find.js"),
+    "\n",
+    include_str!("runtime/visual.js"),
+    "\n",
+    include_str!("runtime/hints.js"),
+    "\n",
+    include_str!("runtime/keys.js"),
+    "\n",
+    include_str!("runtime/hud.js"),
+);
+pub const INSPECTOR_JS: &str = include_str!("runtime/inspector_agent.js");
+pub const INSPECTOR_HTML: &str = include_str!("ui/inspector.html");
+pub const SIDEBAR_HTML: &str = include_str!("ui/sidebar.html");
+pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
+pub const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOG_PATH: &str = "/tmp/vim-browser.log";
 
