@@ -143,5 +143,6 @@ cargo run -- https://news.ycombinator.com
   - Session persistence & restore on restart, pinned tabs, and tab groups / workspaces
   - Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`) & Reader mode
   - Audio indicator & mute per tab, private / incognito windows, multiple profiles
+  - Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
   - Custom config file (`~/.config/vim-browser/config.toml` for keybindings, search bangs, homepage) & native macOS `.app` bundle
 - [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)

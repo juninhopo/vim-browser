@@ -181,6 +181,10 @@
           padding: 9px 14px;
           background: #090c12;
           border-bottom: 1px solid #1e2738;
+          transition: border-color 100ms ease;
+        }
+        .picker-input-wrap.active {
+          border-bottom-color: #34d399;
         }
         .picker-prefix {
           color: #38bdf8;
@@ -233,6 +237,11 @@
         .picker-badge-qm {
           background: #064e3b;
           color: #34d399;
+        }
+        .picker-badge-folder {
+          background: #1c2538;
+          color: #fbbf24;
+          border: 1px solid rgba(251, 191, 36, 0.3);
         }
         .picker-badge-hist {
           background: #16222c;
@@ -446,14 +455,14 @@
               <span class="picker-title-head" id="pickerTitle">BOOKMARKS</span>
               <span class="picker-count" id="pickerCount">0 items</span>
             </div>
-            <div class="picker-input-wrap">
-              <span class="picker-prefix">&gt;</span>
+            <div class="picker-input-wrap" id="pickerInputWrap">
+              <span class="picker-prefix" id="pickerPrefix">/</span>
               <input class="picker-input" id="pickerInput" type="text" spellcheck="false" autocomplete="off" />
             </div>
             <div class="picker-list" id="pickerList"></div>
             <div class="picker-foot">
-              <span><kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> new tab · <kbd>Ctrl+d</kbd> delete</span>
-              <span><kbd>Ctrl+n/p</kbd> or <kbd>↑/↓</kbd> move · <kbd>Esc</kbd> close</span>
+              <span><kbd>j/k</kbd> move · <kbd>l/Enter</kbd> open · <kbd>h</kbd> back · <kbd>o</kbd> new tab · <kbd>dd</kbd> del</span>
+              <span><kbd>/</kbd> dir · <kbd>S</kbd> all · <kbd>q/Esc</kbd> close</span>
             </div>
           </div>
         </div>
@@ -516,45 +525,64 @@
     `;
 
     const pickerWrap = shadow.getElementById("pickerWrap");
+    const pickerInputWrap = shadow.getElementById("pickerInputWrap");
     const pickerInput = shadow.getElementById("pickerInput");
     pickerWrap.addEventListener("click", (e) => {
       if (e.target === pickerWrap) closeLibraryPicker();
     });
+    pickerInput.addEventListener("focus", () => {
+      if (state.picker) {
+        state.picker.searching = true;
+        renderPicker();
+      }
+    });
+    pickerInput.addEventListener("blur", () => {
+      if (state.picker) {
+        state.picker.searching = false;
+        renderPicker();
+      }
+    });
     pickerInput.addEventListener("input", () => {
-      filterPicker(pickerInput.value);
+      if (!state.picker) return;
+      state.picker.query = pickerInput.value;
+      state.picker.cursor = 0;
+      refreshPickerVisible();
     });
     pickerInput.addEventListener("keydown", (e) => {
       e.stopImmediatePropagation();
       if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
         e.preventDefault();
-        closeLibraryPicker();
+        if (state.picker) {
+          state.picker.searching = false;
+          pickerInput.blur();
+          renderPicker();
+        }
         return;
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        openPickedItem(e.shiftKey || e.metaKey || e.ctrlKey);
-        return;
-      }
-      if (e.key === "ArrowDown" || (e.ctrlKey && (e.key === "n" || e.key === "j")) || (e.key === "Tab" && !e.shiftKey)) {
-        e.preventDefault();
-        if (state.picker && state.picker.filtered.length > 0) {
-          state.picker.cursor = (state.picker.cursor + 1) % state.picker.filtered.length;
+        if (state.picker) {
+          state.picker.searching = false;
+          pickerInput.blur();
           renderPicker();
         }
         return;
       }
-      if (e.key === "ArrowUp" || (e.ctrlKey && (e.key === "p" || e.key === "k")) || (e.key === "Tab" && e.shiftKey)) {
+      if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
         e.preventDefault();
-        if (state.picker && state.picker.filtered.length > 0) {
+        if (state.picker && state.picker.visible.length > 0) {
+          state.picker.cursor = (state.picker.cursor + 1) % state.picker.visible.length;
+          renderPicker();
+        }
+        return;
+      }
+      if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+        e.preventDefault();
+        if (state.picker && state.picker.visible.length > 0) {
           state.picker.cursor =
-            (state.picker.cursor - 1 + state.picker.filtered.length) % state.picker.filtered.length;
+            (state.picker.cursor - 1 + state.picker.visible.length) % state.picker.visible.length;
           renderPicker();
         }
-        return;
-      }
-      if (e.ctrlKey && (e.key === "d" || e.key === "D")) {
-        e.preventDefault();
-        deletePickedItem();
       }
     });
 
@@ -688,6 +716,8 @@
       pickerWrap,
       pickerTitle: shadow.getElementById("pickerTitle"),
       pickerCount: shadow.getElementById("pickerCount"),
+      pickerInputWrap,
+      pickerPrefix: shadow.getElementById("pickerPrefix"),
       pickerInput,
       pickerList: shadow.getElementById("pickerList"),
     };

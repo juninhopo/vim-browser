@@ -234,17 +234,39 @@ impl Store {
     }
 
     /// Imports bookmarks from Google Chrome's Default profile on macOS.
-    /// Returns the number of newly imported bookmarks.
+    /// Checks `AccountBookmarks` (Chrome signed-in sync), `Bookmarks`, and `Bookmarks.bak`,
+    /// deduplicating by URL so re-importing only adds new entries.
     pub fn import_chrome_bookmarks(&mut self) -> Result<usize, String> {
         let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-        let path = PathBuf::from(home)
+        let profile_dir = PathBuf::from(home)
             .join("Library")
             .join("Application Support")
             .join("Google")
             .join("Chrome")
-            .join("Default")
-            .join("Bookmarks");
-        self.import_chrome_bookmarks_from(&path)
+            .join("Default");
+
+        let candidates = ["AccountBookmarks", "Bookmarks", "Bookmarks.bak"];
+        let mut found_any = false;
+        let mut total_added = 0usize;
+
+        for name in candidates {
+            let path = profile_dir.join(name);
+            if path.exists() {
+                found_any = true;
+                if let Ok(added) = self.import_chrome_bookmarks_from(&path) {
+                    total_added += added;
+                }
+            }
+        }
+
+        if !found_any {
+            return Err(format!(
+                "no Chrome bookmarks file found in {}",
+                profile_dir.display()
+            ));
+        }
+
+        Ok(total_added)
     }
 
     pub fn import_chrome_bookmarks_from(&mut self, path: &Path) -> Result<usize, String> {

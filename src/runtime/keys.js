@@ -620,6 +620,7 @@
     }
 
     if (state.mode === MODES.PICKER) {
+      handlePickerKey(e);
       return;
     }
 
