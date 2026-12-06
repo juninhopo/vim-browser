@@ -369,6 +369,29 @@
     }, durationMs);
   }
 
+  function promoteHudTopLayer() {
+    if (!hud || !hud.host) return;
+    if (document.activeElement === hud.host) return;
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
+  }
+
+  let topLayerTimer = null;
+  function scheduleTopLayerPromote() {
+    if (topLayerTimer) return;
+    topLayerTimer = setTimeout(() => {
+      topLayerTimer = null;
+      if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
+        window.__VIM_INSPECTOR__.promote();
+      }
+      promoteHudTopLayer();
+    }, 120);
+  }
+
   // Bridge exposed to src/inspector.js.
   window.__VIM_BROWSER_BRIDGE__ = {
     ipcSend,
@@ -376,6 +399,7 @@
     setMode,
     getMode: () => state.mode,
     getHudHost: () => (hud ? hud.host : null),
+    promoteHud: promoteHudTopLayer,
     startElementPicker: (cb) => {
       state.inspectPickCb = cb;
       startHints("inspect_pick");
@@ -1678,10 +1702,19 @@
     // Global Ctrl pane shortcuts (Paty / tmux style) that work in every mode.
     if (e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === "h" || e.key === "H") {
+        // Inside Inspector right pane, Ctrl+h steps left into Inspector left pane first.
+        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
+          return;
+        }
         e.preventDefault();
         e.stopImmediatePropagation();
         ipcSend({ type: "focus_sidebar" });
         return;
+      }
+      if (e.key === "l" || e.key === "L") {
+        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
+          return;
+        }
       }
       if (e.key === "j" || e.key === "J") {
         e.preventDefault();
@@ -1884,8 +1917,9 @@
     if (!document.documentElement) return;
 
     const host = document.createElement("vim-browser-hud");
+    host.setAttribute("popover", "manual");
     host.style.cssText =
-      "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
+      "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: none; background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
 
     shadow.innerHTML = `
@@ -2332,6 +2366,9 @@
     });
 
     document.documentElement.appendChild(host);
+    try {
+      if (typeof host.showPopover === "function") host.showPopover();
+    } catch (_) {}
     hud = {
       host,
       hintsLayer: shadow.getElementById("hintsLayer"),
@@ -2374,8 +2411,20 @@
   }
 
   function ensureHudOnTop() {
-    if (!hud || !hud.host || !document.documentElement) return;
-    if (document.documentElement.lastElementChild !== hud.host) {
+    if (!document.documentElement) return;
+    const inspHost = document.querySelector("vim-browser-inspector");
+    if (inspHost && hud && hud.host) {
+      // Keep order: [..., vim-browser-inspector, vim-browser-hud] so both beat any z-index: 2147483647 banner.
+      if (
+        document.documentElement.lastElementChild !== hud.host ||
+        hud.host.previousElementSibling !== inspHost
+      ) {
+        document.documentElement.appendChild(inspHost);
+        document.documentElement.appendChild(hud.host);
+      }
+      return;
+    }
+    if (hud && hud.host && document.documentElement.lastElementChild !== hud.host) {
       document.documentElement.appendChild(hud.host);
     }
   }
@@ -2498,11 +2547,16 @@
       setMode(MODES.NORMAL);
     }
 
-    // Keep HUD last in documentElement so late-injected sticky ads (z-index: 2147483647)
-    // cannot paint over our status bar.
+    // Keep HUD & Inspector above late-injected sticky ads and cookie popovers (e.g. AdOpt).
     if (document.documentElement && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => ensureHudOnTop());
+      const obs = new MutationObserver(() => {
+        ensureHudOnTop();
+        scheduleTopLayerPromote();
+      });
       obs.observe(document.documentElement, { childList: true });
+      if (document.body) {
+        obs.observe(document.body, { childList: true });
+      }
     }
   }
 

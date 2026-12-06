@@ -172,6 +172,7 @@
     open: false,
     heightVh: 42,
     tab: "elements",
+    pane: "left", // "left" | "right"
     expanded: new WeakSet(),
     rows: [], // flattened visible DOM tree rows: [{ el, depth, hasChildren, isExpanded }]
     elCursor: 0,
@@ -632,6 +633,8 @@
     if (!ui || !state.open) return;
 
     ui.drawer.style.height = `${state.heightVh}vh`;
+    ui.leftPane.classList.toggle("pane-active", state.pane === "left");
+    ui.rightPane.classList.toggle("pane-active", state.pane === "right");
     for (const btn of ui.tabBtns) {
       btn.classList.toggle("active", btn.dataset.tab === state.tab);
     }
@@ -737,6 +740,33 @@
     b.showToast(`Copied ${label}`);
   }
 
+  function scrollRightPane(dy, edge = null) {
+    if (!ui) return;
+    // Prefer scrolling an inner scrollable <pre class="code-pre"> if it overflows;
+    // otherwise scroll the right pane itself.
+    const pre = ui.rightPane.querySelector(".code-pre");
+    const target = pre && pre.scrollHeight > pre.clientHeight + 4 ? pre : ui.rightPane;
+    if (edge === "top") target.scrollTop = 0;
+    else if (edge === "bottom") target.scrollTop = target.scrollHeight;
+    else target.scrollBy(0, dy);
+  }
+
+  function yankRightPane() {
+    if (state.tab === "network") {
+      const cur = networkLogs[state.netCursor];
+      if (cur) copyWithToast(cur.preview || cur.url, cur.preview ? "response body" : "request URL");
+    } else if (state.tab === "console") {
+      const cur = consoleLogs[state.consoleCursor];
+      if (cur) copyWithToast(cur.text, "console output");
+    } else if (state.tab === "storage") {
+      const cur = state.storageRows[state.storageCursor];
+      if (cur) copyWithToast(cur.value, "storage value");
+    } else if (state.tab === "elements") {
+      const el = selectedElement();
+      if (el) copyWithToast(cssSelectorFor(el), "CSS selector");
+    }
+  }
+
   function handleKey(e) {
     if (!state.open) return false;
     if (state.promptMode) return false;
@@ -755,6 +785,28 @@
         e.stopImmediatePropagation();
         blurDrawer();
         return true;
+      }
+      if (e.key === "l" || e.key === "L") {
+        // Jump focus RIGHT from left pane to right detail pane.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (state.pane !== "right") {
+          state.pane = "right";
+          render();
+        }
+        return true;
+      }
+      if (e.key === "h" || e.key === "H") {
+        // If on right pane, jump LEFT back to left pane; if already on left pane,
+        // return false so runtime.js moves focus to the Left Tab Sidebar.
+        if (state.pane === "right") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          state.pane = "left";
+          render();
+          return true;
+        }
+        return false;
       }
       return false;
     }
@@ -776,6 +828,7 @@
     if (key === "1" || key === "2" || key === "3" || key === "4") {
       resetPending();
       state.tab = TABS[parseInt(key, 10) - 1];
+      state.pane = "left";
       syncStateToHost();
       render();
       return true;
@@ -785,6 +838,7 @@
       resetPending();
       const idx = TABS.indexOf(state.tab);
       state.tab = TABS[(idx + (e.shiftKey ? -1 : 1) + TABS.length) % TABS.length];
+      state.pane = "left";
       syncStateToHost();
       render();
       return true;
@@ -828,6 +882,48 @@
     if (key === "p") {
       resetPending();
       pickElement();
+      return true;
+    }
+
+    // Right-pane scrolling & yanking when focused on the detail pane.
+    if (state.pane === "right") {
+      if (state.pendingKey === "g" && key === "g") {
+        resetPending();
+        scrollRightPane(0, "top");
+        return true;
+      }
+      resetPending();
+      switch (key) {
+        case "g":
+          state.pendingKey = "g";
+          state.pendingTimer = setTimeout(resetPending, 900);
+          break;
+        case "G":
+          scrollRightPane(0, "bottom");
+          break;
+        case "j":
+        case "ArrowDown":
+          scrollRightPane(64);
+          break;
+        case "k":
+        case "ArrowUp":
+          scrollRightPane(-64);
+          break;
+        case "d":
+          scrollRightPane(220);
+          break;
+        case "u":
+          scrollRightPane(-220);
+          break;
+        case "h":
+        case "ArrowLeft":
+          state.pane = "left";
+          render();
+          break;
+        case "y":
+          yankRightPane();
+          break;
+      }
       return true;
     }
 
@@ -1006,6 +1102,12 @@
             copyWithToast(consoleLogs[state.consoleCursor].text, "console log");
           }
           break;
+        case "l":
+        case "Enter":
+        case "ArrowRight":
+          state.pane = "right";
+          render();
+          break;
       }
       return true;
     }
@@ -1036,6 +1138,12 @@
             copyWithToast(networkLogs[state.netCursor].url, "request URL");
           }
           break;
+        case "l":
+        case "Enter":
+        case "ArrowRight":
+          state.pane = "right";
+          render();
+          break;
       }
       return true;
     }
@@ -1065,6 +1173,12 @@
             copyWithToast(state.storageRows[state.storageCursor].value, "storage value");
           }
           break;
+        case "l":
+        case "Enter":
+        case "ArrowRight":
+          state.pane = "right";
+          render();
+          break;
       }
       return true;
     }
@@ -1079,8 +1193,9 @@
     if (!document.documentElement) return;
 
     const host = document.createElement("vim-browser-inspector");
+    host.setAttribute("popover", "manual");
     host.style.cssText =
-      "all: initial; position: fixed; inset: 0; z-index: 2147483645; pointer-events: none;";
+      "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: none; background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
 
     shadow.innerHTML = `
@@ -1179,6 +1294,11 @@
         .pane {
           overflow-y: auto;
           padding: 6px 0;
+          border-top: 2px solid transparent;
+        }
+        .pane-active {
+          border-top-color: rgba(52, 211, 153, 0.55);
+          background: rgba(52, 211, 153, 0.025);
         }
         .pane-left {
           border-right: 1px solid #1e2738;
@@ -1354,6 +1474,17 @@
       }
     });
 
+    const leftPane = shadow.getElementById("leftPane");
+    const rightPane = shadow.getElementById("rightPane");
+    leftPane.addEventListener("pointerdown", () => {
+      state.pane = "left";
+      if (state.open) render();
+    });
+    rightPane.addEventListener("pointerdown", () => {
+      state.pane = "right";
+      if (state.open) render();
+    });
+
     document.documentElement.appendChild(host);
     ui = {
       host,
@@ -1361,8 +1492,8 @@
       hlTag: shadow.getElementById("hlTag"),
       drawer: shadow.getElementById("drawer"),
       tabBtns,
-      leftPane: shadow.getElementById("leftPane"),
-      rightPane: shadow.getElementById("rightPane"),
+      leftPane,
+      rightPane,
       promptWrap: shadow.getElementById("promptWrap"),
       promptPrefix: shadow.getElementById("promptPrefix"),
       promptInput,
@@ -1384,8 +1515,16 @@
     mountUi();
     if (!ui) return;
     state.open = true;
+    try {
+      if (typeof ui.host.showPopover === "function") {
+        if (ui.host.matches(":popover-open")) ui.host.hidePopover();
+        ui.host.showPopover();
+      }
+    } catch (_) {}
     ui.drawer.style.display = "flex";
     ui.drawer.classList.toggle("focused", focusNow);
+    const b0 = bridge();
+    b0 && b0.promoteHud && b0.promoteHud();
 
     if (document.documentElement) state.expanded.add(document.documentElement);
     if (document.body) state.expanded.add(document.body);
@@ -1444,6 +1583,11 @@
       ui.drawer.style.display = "none";
       ui.hlBox.style.display = "none";
       ui.hlTag.style.display = "none";
+      try {
+        if (typeof ui.host.hidePopover === "function" && ui.host.matches(":popover-open")) {
+          ui.host.hidePopover();
+        }
+      } catch (_) {}
     }
     syncStateToHost();
     const b = bridge();
@@ -1501,10 +1645,22 @@
     updateHighlightBox();
   }
 
+  function promote() {
+    if (!ui || !state.open) return;
+    if (document.activeElement === ui.host) return;
+    try {
+      if (typeof ui.host.showPopover === "function") {
+        if (ui.host.matches(":popover-open")) ui.host.hidePopover();
+        ui.host.showPopover();
+      }
+    } catch (_) {}
+  }
+
   window.__VIM_INSPECTOR__ = {
     open,
     openTab: (tab) => open(null, tab, true),
     restore,
+    promote,
     focus: focusDrawer,
     blur: blurDrawer,
     resizeBy,

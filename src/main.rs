@@ -2,6 +2,11 @@ mod ipc;
 mod metrics;
 mod tabs;
 
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use ipc::IpcMessage;
 use tabs::TabManager;
 use tao::{
@@ -17,6 +22,37 @@ pub const INSPECTOR_JS: &str = include_str!("inspector.js");
 pub const SIDEBAR_HTML: &str = include_str!("sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("dashboard.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+const LOG_PATH: &str = "/tmp/vim-browser.log";
+
+static LOG_FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
+
+pub fn log_line(msg: &str) {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let h = (secs / 3600) % 24;
+    let m = (secs / 60) % 60;
+    let s = secs % 60;
+    let line = format!("[{h:02}:{m:02}:{s:02}] {msg}");
+    eprintln!("{line}");
+
+    let lock = LOG_FILE.get_or_init(|| {
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(LOG_PATH)
+            .ok();
+        Mutex::new(file)
+    });
+    if let Ok(mut guard) = lock.lock() {
+        if let Some(file) = guard.as_mut() {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 fn set_dock_icon(png_bytes: &[u8]) {
@@ -144,6 +180,12 @@ fn main() -> wry::Result<()> {
         .nth(1)
         .unwrap_or_else(|| HOME_URL.to_string());
     let start_url = ipc::normalize_target(&raw_target);
+    log_line(&format!(
+        "startup pid={} url={} log={}",
+        std::process::id(),
+        start_url,
+        LOG_PATH
+    ));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     set_dock_icon(APP_ICON_PNG);
@@ -182,7 +224,12 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Toast { message, is_error }) => {
                 tab_manager.toast_active(&message, is_error);
             }
-            Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => match msg {
+            Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
+                match &msg {
+                    IpcMessage::RequestStats | IpcMessage::UpdateMeta { .. } => {}
+                    _ => log_line(&format!("ipc tab={tab_id} msg={msg:?}")),
+                }
+                match msg {
                 IpcMessage::Ready => {
                     tab_manager.handle_ready(tab_id);
                 }
@@ -310,9 +357,11 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 IpcMessage::Quit => {
+                    log_line("quit requested");
                     *control_flow = ControlFlow::Exit;
                 }
-            },
+                }
+            }
             _ => {}
         }
     });
