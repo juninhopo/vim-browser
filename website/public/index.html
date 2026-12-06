@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>vim-browser — A native macOS browser built around Vim mode</title>
+  <meta name="description" content="A native macOS web browser built from the ground up around Vim mode in Rust. Hints, real image copy, vertical Vim tabs, built-in Vim DevTools, and live RAM/CPU monitor." />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    :root {
+      --bg: #090c12;
+      --surface: #0f141f;
+      --surface-2: #141b29;
+      --border: #1e2738;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --emerald: #34d399;
+      --emerald-dark: #059669;
+      --cyan: #38bdf8;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.6;
+    }
+    body {
+      background-image:
+        radial-gradient(ellipse 60% 40% at 50% -10%, rgba(52, 211, 153, 0.14), transparent 70%),
+        radial-gradient(ellipse 40% 30% at 80% 10%, rgba(56, 189, 248, 0.08), transparent 60%);
+    }
+    a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 22px 0;
+      border-bottom: 1px solid rgba(30, 39, 56, 0.7);
+    }
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #f9fafb;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.03em;
+    }
+    .nav-brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .nav-links {
+      display: flex;
+      gap: 20px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .nav-links a {
+      color: var(--muted);
+    }
+    .nav-links a:hover {
+      color: var(--emerald);
+      text-decoration: none;
+    }
+    .hero {
+      text-align: center;
+      padding: 72px 0 56px 0;
+    }
+    .hero-icon {
+      width: 112px;
+      height: 112px;
+      border-radius: 26px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 40px rgba(52, 211, 153, 0.16);
+      margin-bottom: 24px;
+    }
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: var(--emerald);
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+    .version-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+    }
+    h1 {
+      margin: 0 0 14px 0;
+      font-size: clamp(28px, 5vw, 44px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #f9fafb;
+      line-height: 1.15;
+    }
+    h1 span {
+      background: linear-gradient(90deg, var(--emerald), var(--cyan));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle {
+      max-width: 640px;
+      margin: 0 auto 32px auto;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 22px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 100ms ease, background 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover {
+      text-decoration: none;
+      transform: translateY(-1px);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      color: #ffffff;
+      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.25);
+    }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover {
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+    .install-box {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      text-align: left;
+    }
+    .install-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 11px;
+      color: var(--dim);
+    }
+    .copy-btn {
+      appearance: none;
+      background: var(--surface-2);
+      color: var(--emerald);
+      border: 1px solid #233044;
+      border-radius: 5px;
+      padding: 3px 10px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover {
+      border-color: var(--emerald);
+    }
+    .install-code {
+      margin: 0;
+      font-size: 12px;
+      color: #d1fae5;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .section {
+      padding: 40px 0;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--emerald);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .section h2 {
+      margin: 0 0 22px 0;
+      font-size: 22px;
+      color: #f9fafb;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card h3 {
+      margin: 0;
+      font-size: 14px;
+      color: #f9fafb;
+    }
+    .kbd-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #14222c;
+      color: var(--cyan);
+      border: 1px solid #1f3344;
+      white-space: nowrap;
+    }
+    .card p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .keys-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 12px;
+    }
+    .keys-table th, .keys-table td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid #171e2d;
+    }
+    .keys-table th {
+      background: var(--surface-2);
+      color: var(--dim);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .keys-table td:first-child {
+      color: var(--emerald);
+      font-weight: 700;
+      white-space: nowrap;
+      width: 210px;
+    }
+    .keys-table tr:last-child td {
+      border-bottom: none;
+    }
+    footer {
+      margin-top: 48px;
+      padding: 24px 0 40px 0;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--dim);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a href="/" class="nav-brand">
+        <img src="/icon.png" alt="vim-browser icon" />
+        <span>vim-browser</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#keybindings">Keybindings</a>
+        <a href="https://github.com/juninhopo/vim-browser/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/juninhopo/vim-browser" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <img src="/icon.png" alt="vim-browser" class="hero-icon" />
+      <div>
+        <span class="version-pill">
+          <span class="version-dot"></span>
+          <span id="versionText">Latest Release · macOS Apple Silicon</span>
+        </span>
+      </div>
+      <h1>A native browser built<br/>around <span>Vim mode</span>.</h1>
+      <p class="subtitle">
+        No Chrome extension sandboxes. Written in Rust with native macOS WKWebView:
+        hints that pierce Shadow DOM, real image bitmap copy, vertical Vim tabs, built-in Vim DevTools, and live per-tab RAM monitoring.
+      </p>
+
+      <div class="cta-row">
+        <a id="downloadBtn" class="btn btn-primary" href="https://github.com/juninhopo/vim-browser/releases/latest">
+          Download for macOS
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/juninhopo/vim-browser" target="_blank" rel="noreferrer">
+          View on GitHub
+        </a>
+      </div>
+
+      <div class="install-box">
+        <div class="install-head">
+          <span>INSTALL FROM TERMINAL (ALWAYS LATEST RELEASE)</span>
+          <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+        </div>
+        <pre class="install-code" id="installCmd">curl -sL https://github.com/juninhopo/vim-browser/releases/latest/download/VimBrowser-macos-arm64.tar.gz | tar -xz -C /Applications && xattr -dr com.apple.quarantine /Applications/VimBrowser.app && open /Applications/VimBrowser.app</pre>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="section-label">Why vim-browser</div>
+      <h2>Everything Chrome Vim extensions cannot do.</h2>
+      <div class="grid">
+        <div class="card">
+          <div class="card-top">
+            <h3>Hints &amp; Real Image Copy</h3>
+            <span class="kbd-pill">f · yi · I</span>
+          </div>
+          <p>Prefix-free hints that pierce Shadow DOM modals and cookie banners. Copy real image bitmaps straight to the macOS clipboard via Rust without CORS limits.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <h3>Vertical Vim Tab Sidebar</h3>
+            <span class="kbd-pill">Ctrl+h / l</span>
+          </div>
+          <p>Dedicated side-by-side WebView with j/k navigation, J/K tab reordering, pinned tabs (p), live / filtering, &lt;/&gt; resize, and automatic session restore.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <h3>Built-in Vim DevTools</h3>
+            <span class="kbd-pill">gD · gP · :net</span>
+          </div>
+          <p>Native bottom split WebView with keyboard-only DOM tree, computed styles, live inline style editing, JS REPL ($0), Network monitor, Storage, and hint element picker.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <h3>Bookmarks &amp; Quickmarks</h3>
+            <span class="kbd-pill">b · m&lt;k&gt; · '&lt;k&gt;</span>
+          </div>
+          <p>Vim folder tree navigation, directory-first fuzzy search, instant Vim quickmarks, searchable history (gh), and incremental Google Chrome bookmarks + history import.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <h3>Live System Monitor</h3>
+            <span class="kbd-pill">gm · :stats</span>
+          </div>
+          <p>Inspect real macOS WebKit PIDs, RAM (RSS), and CPU usage per tab in a btop-style dashboard — and kill heavy tabs on the spot with x.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <h3>Native macOS &amp; Auto-Update</h3>
+            <span class="kbd-pill">Cmd+, · :update</span>
+          </div>
+          <p>Lightweight Rust binary (tao + wry), built-in Settings page, silent startup update checks, and 1-key self-update directly from GitHub Releases.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="keybindings">
+      <div class="section-label">Muscle Memory</div>
+      <h2>Core Keybindings</h2>
+      <table class="keys-table">
+        <thead>
+          <tr><th>Keys</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>f / F</td><td>Hint click (pierces Shadow DOM) / open link in new tab</td></tr>
+          <tr><td>yi / I / yI</td><td>Copy real image bitmap / open image / copy image URL</td></tr>
+          <tr><td>Ctrl+h / j / k / l</td><td>Spatial focus between Sidebar, Page, Inspector &amp; Detail pane</td></tr>
+          <tr><td>&lt; / &gt; / =</td><td>Shrink / grow / reset active pane (Sidebar, Page, or Inspector)</td></tr>
+          <tr><td>gD / gP / :net</td><td>Open Vim DevTools / hint-pick any element / jump straight to Network</td></tr>
+          <tr><td>b / B / gh</td><td>Bookmarks folder tree / bookmark page / browsing history</td></tr>
+          <tr><td>m&lt;k&gt; / '&lt;k&gt; / "&lt;k&gt;</td><td>Set quickmark / jump / jump in new tab</td></tr>
+          <tr><td>zi / zo / zz</td><td>Zoom in / zoom out / reset zoom (100%)</td></tr>
+          <tr><td>gm / Cmd+, / ?</td><td>System Monitor / Settings &amp; Chrome Import / searchable Help</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      <span>MIT License · Built in Rust by <a href="https://juninhopo.com" target="_blank" rel="noreferrer">Darlan Jr.</a></span>
+      <span><a href="https://github.com/juninhopo/vim-browser" target="_blank" rel="noreferrer">github.com/juninhopo/vim-browser</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const versionText = document.getElementById("versionText");
+      const downloadBtn = document.getElementById("downloadBtn");
+      const copyBtn = document.getElementById("copyBtn");
+      const installCmd = document.getElementById("installCmd");
+
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(installCmd.textContent.trim()).then(() => {
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+        });
+      });
+
+      fetch("https://api.github.com/repos/juninhopo/vim-browser/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((rel) => {
+          if (!rel || !rel.tag_name) return;
+          const tag = rel.tag_name;
+          versionText.textContent = `${tag} · macOS Apple Silicon`;
+          const asset = (rel.assets || []).find((a) => a.name && a.name.endsWith(".tar.gz"));
+          if (asset && asset.browser_download_url) {
+            downloadBtn.href = asset.browser_download_url;
+            downloadBtn.textContent = `Download ${tag} for macOS`;
+          } else {
+            downloadBtn.textContent = `Download ${tag} for macOS`;
+          }
+        })
+        .catch(() => {});
+    })();
+  </script>
+</body>
+</html>
