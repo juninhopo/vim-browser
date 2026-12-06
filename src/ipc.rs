@@ -119,6 +119,7 @@ pub enum IpcMessage {
     ClearHistory,
     CheckUpdate,
     InstallUpdate { download_url: String },
+    Zoom { delta: f64 },
     OpenDashboard,
     RequestStats,
     Reload,

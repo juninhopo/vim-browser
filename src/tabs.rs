@@ -37,6 +37,7 @@ pub struct Tab {
     pub is_dashboard: bool,
     pub is_settings: bool,
     pub pinned: bool,
+    pub zoom: f64,
 }
 
 pub struct TabManager {
@@ -271,6 +272,7 @@ impl TabManager {
                 is_dashboard: false,
                 is_settings: false,
                 pinned,
+                zoom: 1.0,
             },
         );
 
@@ -781,6 +783,21 @@ impl TabManager {
         }
     }
 
+    pub fn zoom_active(&mut self, delta: f64) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if delta == 0.0 {
+            tab.zoom = 1.0;
+        } else {
+            tab.zoom = ((tab.zoom + delta) * 10.0).round() / 10.0;
+            tab.zoom = tab.zoom.clamp(0.5, 3.0);
+        }
+        let pct = (tab.zoom * 100.0).round() as u32;
+        let _ = tab.webview.zoom(tab.zoom);
+        self.toast_active(&format!("Zoom: {pct}%"), false);
+    }
+
     pub fn toast_active(&self, message: &str, is_error: bool) {
         if let Some(wv) = self.active_webview() {
             if let Ok(encoded) = serde_json::to_string(message) {
@@ -906,6 +923,7 @@ impl TabManager {
             is_dashboard: true,
             is_settings: false,
             pinned: false,
+            zoom: 1.0,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -1079,6 +1097,7 @@ impl TabManager {
             is_dashboard: false,
             is_settings: true,
             pinned: false,
+            zoom: 1.0,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;

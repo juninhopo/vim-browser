@@ -601,6 +601,9 @@ fn main() -> wry::Result<()> {
                         ));
                     });
                 }
+                IpcMessage::Zoom { delta } => {
+                    tab_manager.zoom_active(delta);
+                }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {
                         eprintln!("failed to open dashboard: {err}");

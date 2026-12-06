@@ -493,6 +493,7 @@
               <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>
               <tr><td>j / k / h / l</td><td>Scroll (supports count, e.g. 5j)</td></tr>
               <tr><td>d / u / gg / G</td><td>Half-page down/up / top / bottom</td></tr>
+              <tr><td>zi / zo / zz</td><td>Zoom in / zoom out / reset zoom (also Cmd+/-/0)</td></tr>
               <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
               <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
               <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>

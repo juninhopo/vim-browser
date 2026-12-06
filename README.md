@@ -33,22 +33,38 @@ Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocke
 
 ---
 
-## Quick Start
+## Download & Install (macOS)
 
-### Run from source
+### Download prebuilt app (recommended)
+
+1. Download the latest `VimBrowser-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/juninhopo/vim-browser/releases/latest).
+2. Extract it and move `VimBrowser.app` to `/Applications` (or run from Terminal):
+
 ```bash
-cargo run
-# or open a URL / search query directly
-cargo run -- https://news.ycombinator.com
+tar -xzf VimBrowser-macos-arm64.tar.gz -C /Applications
+open /Applications/VimBrowser.app
 ```
 
-### Build & Install macOS App (`/Applications/VimBrowser.app`)
+> **Note:** Since the app is ad-hoc signed, if macOS Gatekeeper prompts on first launch, run `xattr -dr com.apple.quarantine /Applications/VimBrowser.app` and open it again.
+
+### Build & install from source
+
 ```bash
+git clone https://github.com/juninhopo/vim-browser.git
+cd vim-browser
 ./scripts/bundle-macos.sh --install
 open /Applications/VimBrowser.app
 ```
 
-Check for updates anytime via `:update` or **Settings (`Cmd+,`) → Check for Updates** (auto-downloads and replaces `/Applications/VimBrowser.app` from GitHub Releases).
+Or run directly in dev mode:
+
+```bash
+cargo run -- https://news.ycombinator.com
+```
+
+### Auto-Updates
+
+`vim-browser` checks GitHub Releases silently on startup and notifies you whenever a newer version is available. Run `:update` or open **Settings (`Cmd+,`) → App & Updates** to download and install updates automatically.
 
 ---
 
@@ -127,6 +143,7 @@ Check for updates anytime via `:update` or **Settings (`Cmd+,`) → Check for Up
 | --- | --- |
 | `j` / `k` / `h` / `l` | Scroll (supports counts, e.g. `5j`) |
 | `d` / `u` (`Ctrl+d` / `Ctrl+u`) | Half-page down / up |
+| `zi` / `zo` / `zz` (`Cmd+`/`-`/`0`) | Zoom in / zoom out / reset zoom (`100%`) |
 | `gg` / `G` | Scroll to top / bottom |
 | `H` / `Ctrl+o` / `Cmd+[` | History back |
 | `L` / `Ctrl+i` / `Cmd+]` | History forward |
@@ -149,7 +166,7 @@ Check for updates anytime via `:update` or **Settings (`Cmd+,`) → Check for Up
 - [x] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy picker, Chrome bookmarks import)
 - [ ] **Phase 6** — Daily-Driver Browser Essentials
   - [x] Session persistence & restore on restart + pinned tabs (`p` in sidebar / `gp` / `:pin`)
-  - [ ] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`) & Reader mode
+  - [x] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`)
   - [ ] Downloads manager (`:downloads`, save images/files with `si` hint, progress & history)
   - [ ] Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
   - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles

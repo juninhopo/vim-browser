@@ -307,13 +307,19 @@
         startHints("copy_image_url");
       } else if (seq === "yl") {
         startHints("copy_link_url");
+      } else if (seq === "zi") {
+        ipcSend({ type: "zoom", delta: 0.1 });
+      } else if (seq === "zo") {
+        ipcSend({ type: "zoom", delta: -0.1 });
+      } else if (seq === "zz") {
+        ipcSend({ type: "zoom", delta: 0.0 });
       } else {
         showToast(`Unbound: ${seq}`, 1200);
       }
       return;
     }
 
-    if (key === "g" || key === "y" || key === "m" || key === "'" || key === '"') {
+    if (key === "g" || key === "y" || key === "z" || key === "m" || key === "'" || key === '"') {
       e.preventDefault();
       e.stopImmediatePropagation();
       state.keyBuffer = key;
@@ -578,6 +584,24 @@
 
     // Global macOS shortcuts that work in every mode.
     if (e.metaKey && !e.altKey && !e.ctrlKey) {
+      if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "zoom", delta: 0.1 });
+        return;
+      }
+      if (e.key === "-") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "zoom", delta: -0.1 });
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "zoom", delta: 0.0 });
+        return;
+      }
       if (e.key === ",") {
         e.preventDefault();
         e.stopImmediatePropagation();
