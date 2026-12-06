@@ -351,13 +351,10 @@
 
       <div class="install-box">
         <div class="install-head">
-          <span>INSTALL FROM TERMINAL (ALWAYS LATEST RELEASE)</span>
+          <span>INSTALL VIA HOMEBREW (RECOMMENDED · ZERO GATEKEEPER WARNING)</span>
           <button class="copy-btn" id="copyBtn" type="button">Copy</button>
         </div>
-        <pre class="install-code" id="installCmd">curl -sL https://github.com/juninhopo/vim-browser/releases/latest/download/VimBrowser-macos-arm64.tar.gz \
-  | tar -xz -C /Applications \
-  && xattr -dr com.apple.quarantine /Applications/VimBrowser.app \
-  && open /Applications/VimBrowser.app</pre>
+        <pre class="install-code" id="installCmd">brew install --cask juninhopo/tap/vim-browser</pre>
       </div>
     </section>
 

@@ -35,17 +35,24 @@ Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocke
 
 ## Download & Install (macOS)
 
-### Download prebuilt app (recommended)
+### Install via Homebrew (recommended)
 
-1. Download the latest `VimBrowser-macos-arm64.tar.gz` from [**GitHub Releases**](https://github.com/juninhopo/vim-browser/releases/latest).
-2. Extract it and move `VimBrowser.app` to `/Applications` (or run from Terminal):
+```bash
+brew install --cask juninhopo/tap/vim-browser
+```
+
+*(Automatically installs `/Applications/VimBrowser.app` and clears macOS quarantine — no Gatekeeper warning.)*
+
+### Or download prebuilt app directly
+
+1. Download the latest `VimBrowser-macos-arm64.tar.gz` from [**vimbrowser.com**](https://vimbrowser.com) or [**GitHub Releases**](https://github.com/juninhopo/vim-browser/releases/latest).
+2. Extract it into `/Applications`:
 
 ```bash
 tar -xzf VimBrowser-macos-arm64.tar.gz -C /Applications
+xattr -dr com.apple.quarantine /Applications/VimBrowser.app
 open /Applications/VimBrowser.app
 ```
-
-> **Note:** Since the app is ad-hoc signed, if macOS Gatekeeper prompts on first launch, run `xattr -dr com.apple.quarantine /Applications/VimBrowser.app` and open it again.
 
 ### Build & install from source
 
