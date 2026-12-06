@@ -38,6 +38,9 @@
       case "tabprev":
         ipcSend({ type: "prev_tab" });
         break;
+      case "pin":
+        ipcSend({ type: "toggle_pin_tab", index: null });
+        break;
       case "sidebar":
       case "sb":
         ipcSend({ type: "toggle_sidebar" });
@@ -282,6 +285,8 @@
         else ipcSend({ type: "open_inspector", tab: null, focus: true });
       } else if (seq === "gP") {
         ipcSend({ type: "start_element_picker" });
+      } else if (seq === "gp") {
+        ipcSend({ type: "toggle_pin_tab", index: null });
       } else if (seq === "gt") {
         if (explicitCount && explicitCount >= 1) {
           ipcSend({ type: "switch_tab", index: explicitCount - 1 });

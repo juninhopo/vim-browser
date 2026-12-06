@@ -150,6 +150,20 @@
       border-color: #1f3b36;
       color: #f9fafb;
     }
+    .tab.pinned {
+      background: rgba(16, 185, 129, 0.06);
+      border-color: rgba(52, 211, 153, 0.22);
+    }
+    .pin-dot {
+      font-size: 10px;
+      color: #34d399;
+      flex-shrink: 0;
+    }
+    .pin-sep {
+      height: 1px;
+      background: #1e2636;
+      margin: 4px 2px;
+    }
     .app.focused .tab.cursor {
       border-color: #34d399;
       background: rgba(16, 185, 129, 0.16);
@@ -287,7 +301,7 @@
     <div class="list" id="list"></div>
     <button class="new-tab" id="newTabBtn" type="button">+ New Tab (t)</button>
     <div class="footer">
-      <span><kbd>j/k</kbd> nav · <kbd>J/K</kbd> move · <kbd>x</kbd> close</span>
+      <span><kbd>j/k</kbd> nav · <kbd>J/K</kbd> move · <kbd>p</kbd> pin · <kbd>x</kbd> close</span>
       <span><kbd>^L</kbd> page</span>
     </div>
   </div>
@@ -373,13 +387,22 @@
           return;
         }
 
+        let lastWasPinned = false;
         for (const realIdx of indices) {
           const tab = state.tabs[realIdx];
+          if (lastWasPinned && !tab.pinned) {
+            const sep = document.createElement("div");
+            sep.className = "pin-sep";
+            listEl.appendChild(sep);
+          }
+          lastWasPinned = Boolean(tab.pinned);
+
           const host = hostOf(tab.url);
           const cleanTitle = (tab.title || host || "New Tab").replace(/\s+—\s+vim-browser$/, "");
 
           const row = document.createElement("div");
           row.className = "tab";
+          if (tab.pinned) row.classList.add("pinned");
           if (realIdx === state.active) row.classList.add("active");
           if (realIdx === state.cursor) row.classList.add("cursor");
 
@@ -424,7 +447,15 @@
           row.appendChild(idxSpan);
           row.appendChild(fav);
           row.appendChild(meta);
-          row.appendChild(closeBtn);
+          if (tab.pinned) {
+            const pin = document.createElement("span");
+            pin.className = "pin-dot";
+            pin.textContent = "◆";
+            pin.title = "Pinned tab (press p to unpin)";
+            row.appendChild(pin);
+          } else {
+            row.appendChild(closeBtn);
+          }
 
           row.addEventListener("click", () => {
             state.cursor = realIdx;
@@ -628,6 +659,10 @@
             e.preventDefault();
             closeFilter(true);
             ipcSend({ type: "focus_page" });
+            break;
+          case "p":
+            e.preventDefault();
+            ipcSend({ type: "toggle_pin_tab", index: state.cursor });
             break;
           case "x":
           case "d":

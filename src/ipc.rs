@@ -61,6 +61,10 @@ pub enum IpcMessage {
     PrevTab,
     SwitchTab { index: usize },
     MoveTab { from: usize, to: usize },
+    TogglePinTab {
+        #[serde(default)]
+        index: Option<usize>,
+    },
     FocusSidebar,
     FocusPage,
     ToggleSidebar,
@@ -129,6 +133,7 @@ fn default_true() -> bool {
 pub struct TabSummary {
     pub title: String,
     pub url: String,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -194,8 +194,9 @@ pub enum UserEvent {
 
 fn main() -> wry::Result<()> {
     let mut store = storage::Store::load();
-    let raw_target = std::env::args()
-        .nth(1)
+    let cli_arg = std::env::args().nth(1);
+    let raw_target = cli_arg
+        .clone()
         .unwrap_or_else(|| store.data.config.home_url.clone());
     let start_url = ipc::normalize_target_with_engine(
         &raw_target,
@@ -221,7 +222,16 @@ fn main() -> wry::Result<()> {
         .expect("failed to create window");
 
     let mut tab_manager = TabManager::new(&window, &proxy, store.data.config.sidebar_visible)?;
-    tab_manager.create_tab(&window, &proxy, &start_url, false)?;
+    let restored = if cli_arg.is_none() && store.data.config.restore_session {
+        tab_manager
+            .restore_session(&window, &proxy, &store.data.session)
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if !restored {
+        tab_manager.create_tab(&window, &proxy, &start_url, false)?;
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -235,6 +245,7 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                store.save_session(tab_manager.export_session());
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
@@ -309,6 +320,7 @@ fn main() -> wry::Result<()> {
                 IpcMessage::UpdateMeta { title, url } => {
                     store.record_visit(&url, &title);
                     tab_manager.update_meta(&window, tab_id, title, url);
+                    store.save_session(tab_manager.export_session());
                 }
                 IpcMessage::NewTab { url, open_cmd } => {
                     let target = url
@@ -316,34 +328,52 @@ fn main() -> wry::Result<()> {
                         .unwrap_or(store.data.config.home_url.as_str());
                     if let Err(err) = tab_manager.create_tab(&window, &proxy, target, open_cmd) {
                         eprintln!("failed to open new tab: {err}");
+                    } else {
+                        store.save_session(tab_manager.export_session());
                     }
                 }
                 IpcMessage::CloseTab => {
                     if tab_manager.close_active_tab(&window) || tab_manager.is_empty() {
+                        store.save_session(tab_manager.export_session());
                         *control_flow = ControlFlow::Exit;
+                    } else {
+                        store.save_session(tab_manager.export_session());
                     }
                 }
                 IpcMessage::CloseTabAt { index } => {
                     if tab_manager.close_tab_at(&window, index) || tab_manager.is_empty() {
+                        store.save_session(tab_manager.export_session());
                         *control_flow = ControlFlow::Exit;
+                    } else {
+                        store.save_session(tab_manager.export_session());
                     }
                 }
                 IpcMessage::ReopenTab => match tab_manager.reopen_last_tab(&window, &proxy) {
-                    Ok(true) => {}
+                    Ok(true) => {
+                        store.save_session(tab_manager.export_session());
+                    }
                     Ok(false) => tab_manager.toast_active("No recently closed tabs", false),
                     Err(err) => eprintln!("failed to reopen tab: {err}"),
                 },
                 IpcMessage::NextTab => {
                     tab_manager.next_tab(&window);
+                    store.save_session(tab_manager.export_session());
                 }
                 IpcMessage::PrevTab => {
                     tab_manager.prev_tab(&window);
+                    store.save_session(tab_manager.export_session());
                 }
                 IpcMessage::SwitchTab { index } => {
                     tab_manager.switch_to(&window, index);
+                    store.save_session(tab_manager.export_session());
                 }
                 IpcMessage::MoveTab { from, to } => {
                     tab_manager.move_tab(&window, from, to);
+                    store.save_session(tab_manager.export_session());
+                }
+                IpcMessage::TogglePinTab { index } => {
+                    tab_manager.toggle_pin_tab(&window, index);
+                    store.save_session(tab_manager.export_session());
                 }
                 IpcMessage::FocusSidebar => {
                     tab_manager.focus_sidebar(&window);
@@ -518,6 +548,7 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::Quit => {
                     log_line("quit requested");
+                    store.save_session(tab_manager.export_session());
                     *control_flow = ControlFlow::Exit;
                 }
                 }

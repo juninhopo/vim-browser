@@ -487,7 +487,7 @@
               <tr><td>:import-chrome</td><td>Import bookmarks from Google Chrome</td></tr>
               <tr><td>gD / :net / :con</td><td>Open Inspector (or directly Network/Console)</td></tr>
               <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
-              <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
+              <tr><td>t / x / X / gp</td><td>New / close / reopen / pin tab (p in sidebar)</td></tr>
               <tr><td>J / K (gT/gt)</td><td>Prev / next tab (in sidebar: reorder tabs)</td></tr>
               <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
               <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>

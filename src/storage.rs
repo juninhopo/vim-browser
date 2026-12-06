@@ -31,6 +31,22 @@ pub struct HistoryEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct SavedSession {
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default)]
+    pub tabs: Vec<SavedTab>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserConfig {
     #[serde(default = "default_home_url")]
     pub home_url: String,
@@ -40,6 +56,8 @@ pub struct BrowserConfig {
     pub sidebar_visible: bool,
     #[serde(default = "default_true")]
     pub block_autofocus: bool,
+    #[serde(default = "default_true")]
+    pub restore_session: bool,
 }
 
 fn default_home_url() -> String {
@@ -61,6 +79,7 @@ impl Default for BrowserConfig {
             search_engine: default_search_engine(),
             sidebar_visible: true,
             block_autofocus: true,
+            restore_session: true,
         }
     }
 }
@@ -69,6 +88,8 @@ impl Default for BrowserConfig {
 pub struct StoreData {
     #[serde(default)]
     pub config: BrowserConfig,
+    #[serde(default)]
+    pub session: SavedSession,
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
     #[serde(default)]
@@ -226,6 +247,11 @@ impl Store {
 
     pub fn update_config(&mut self, config: BrowserConfig) {
         self.data.config = config;
+        self.save();
+    }
+
+    pub fn save_session(&mut self, session: SavedSession) {
+        self.data.session = session;
         self.save();
     }
 

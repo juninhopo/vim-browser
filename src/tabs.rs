@@ -12,7 +12,7 @@ use crate::{
     UserEvent,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
-    storage::Store,
+    storage::{SavedSession, SavedTab, Store},
 };
 
 pub const SIDEBAR_TAB_ID: usize = 0;
@@ -36,6 +36,7 @@ pub struct Tab {
     pub open_cmd_on_load: bool,
     pub is_dashboard: bool,
     pub is_settings: bool,
+    pub pinned: bool,
 }
 
 pub struct TabManager {
@@ -206,6 +207,18 @@ impl TabManager {
         url: &str,
         open_cmd_on_load: bool,
     ) -> wry::Result<()> {
+        self.create_tab_with_options(window, proxy, url, open_cmd_on_load, false, true)
+    }
+
+    pub fn create_tab_with_options(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        url: &str,
+        open_cmd_on_load: bool,
+        pinned: bool,
+        activate: bool,
+    ) -> wry::Result<()> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -219,6 +232,7 @@ impl TabManager {
             .with_url(&target)
             .with_user_agent(BROWSER_USER_AGENT)
             .with_bounds(bounds)
+            .with_visible(activate)
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
             .with_ipc_handler(move |req| {
@@ -234,32 +248,110 @@ impl TabManager {
             })
             .build_as_child(window)?;
 
-        if let Some(prev) = self.tabs.get(self.active) {
-            let _ = prev.webview.set_visible(false);
+        if activate {
+            if let Some(prev) = self.tabs.get(self.active) {
+                let _ = prev.webview.set_visible(false);
+            }
         }
 
-        self.tabs.push(Tab {
-            id,
-            webview,
-            title: target.clone(),
-            url: target,
-            open_cmd_on_load,
-            is_dashboard: false,
-            is_settings: false,
-        });
-        self.active = self.tabs.len() - 1;
-        self.sidebar_focused = false;
-        self.inspector_focused = false;
+        let insert_idx = if pinned {
+            self.tabs.iter().take_while(|t| t.pinned).count()
+        } else {
+            self.tabs.len()
+        };
 
-        if let Some(tab) = self.tabs.get(self.active) {
-            let _ = tab.webview.set_visible(true);
-            let _ = tab.webview.focus();
+        self.tabs.insert(
+            insert_idx,
+            Tab {
+                id,
+                webview,
+                title: target.clone(),
+                url: target,
+                open_cmd_on_load,
+                is_dashboard: false,
+                is_settings: false,
+                pinned,
+            },
+        );
+
+        if activate || self.tabs.len() == 1 {
+            self.active = insert_idx;
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            if let Some(tab) = self.tabs.get(self.active) {
+                let _ = tab.webview.set_visible(true);
+                let _ = tab.webview.focus();
+            }
+        } else if insert_idx <= self.active {
+            self.active += 1;
         }
 
         self.sync_window_title(window);
         self.broadcast_tabs();
         self.sync_inspector_focus();
         Ok(())
+    }
+
+    pub fn restore_session(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        session: &SavedSession,
+    ) -> wry::Result<bool> {
+        if session.tabs.is_empty() {
+            return Ok(false);
+        }
+        let target_active = session.active.min(session.tabs.len() - 1);
+        for (idx, saved) in session.tabs.iter().enumerate() {
+            let is_active = idx == target_active;
+            self.create_tab_with_options(
+                window,
+                proxy,
+                &saved.url,
+                false,
+                saved.pinned,
+                is_active,
+            )?;
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.url == saved.url && t.pinned == saved.pinned) {
+                if !saved.title.trim().is_empty() {
+                    tab.title = saved.title.clone();
+                }
+            }
+        }
+        self.switch_to(window, target_active);
+        if let Some(wv) = self.active_webview() {
+            let _ = wv.focus();
+        }
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        Ok(true)
+    }
+
+    pub fn export_session(&self) -> SavedSession {
+        let mut saved_tabs = Vec::new();
+        let mut saved_active = 0usize;
+
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            if tab.is_dashboard || tab.is_settings {
+                continue;
+            }
+            if !tab.url.starts_with("http://") && !tab.url.starts_with("https://") {
+                continue;
+            }
+            if idx == self.active {
+                saved_active = saved_tabs.len();
+            }
+            saved_tabs.push(SavedTab {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                pinned: tab.pinned,
+            });
+        }
+
+        SavedSession {
+            active: saved_active,
+            tabs: saved_tabs,
+        }
     }
 
     pub fn switch_to(&mut self, window: &Window, index: usize) {
@@ -312,6 +404,10 @@ impl TabManager {
         if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
             return;
         }
+        // Keep pinned tabs grouped at the top and unpinned tabs below them.
+        if self.tabs[from].pinned != self.tabs[to].pinned {
+            return;
+        }
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
 
@@ -327,6 +423,37 @@ impl TabManager {
         self.broadcast_tabs();
     }
 
+    pub fn toggle_pin_tab(&mut self, window: &Window, index: Option<usize>) {
+        let idx = index.unwrap_or(self.active);
+        if idx >= self.tabs.len() {
+            return;
+        }
+        if self.tabs[idx].is_dashboard || self.tabs[idx].is_settings {
+            self.toast_active("System tabs cannot be pinned", true);
+            return;
+        }
+
+        let new_pinned = !self.tabs[idx].pinned;
+        let active_id = self.tabs[self.active].id;
+        let mut tab = self.tabs.remove(idx);
+        tab.pinned = new_pinned;
+
+        let pinned_end = self.tabs.iter().take_while(|t| t.pinned).count();
+        let dest = pinned_end;
+        self.tabs.insert(dest, tab);
+
+        if let Some(new_active) = self.tabs.iter().position(|t| t.id == active_id) {
+            self.active = new_active;
+        }
+
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        self.toast_active(
+            if new_pinned { "Pinned tab" } else { "Unpinned tab" },
+            false,
+        );
+    }
+
     pub fn close_active_tab(&mut self, window: &Window) -> bool {
         self.close_tab_at(window, self.active)
     }
@@ -334,6 +461,10 @@ impl TabManager {
     pub fn close_tab_at(&mut self, window: &Window, index: usize) -> bool {
         if self.tabs.is_empty() || index >= self.tabs.len() {
             return self.tabs.is_empty();
+        }
+        if self.tabs[index].pinned {
+            self.toast_active("Tab is pinned — unpin with p (sidebar) or gp first", true);
+            return false;
         }
 
         let was_active = index == self.active;
@@ -683,6 +814,7 @@ impl TabManager {
                 .map(|t| TabSummary {
                     title: t.title.clone(),
                     url: t.url.clone(),
+                    pinned: t.pinned,
                 })
                 .collect(),
         }
@@ -773,6 +905,7 @@ impl TabManager {
             open_cmd_on_load: false,
             is_dashboard: true,
             is_settings: false,
+            pinned: false,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -945,6 +1078,7 @@ impl TabManager {
             open_cmd_on_load: false,
             is_dashboard: false,
             is_settings: true,
+            pinned: false,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;

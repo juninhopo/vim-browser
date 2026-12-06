@@ -139,10 +139,10 @@ cargo run -- https://news.ycombinator.com
 - [x] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)
 - [x] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy picker, Chrome bookmarks import)
 - [ ] **Phase 6** — Daily-Driver Browser Essentials
-  - Downloads manager (`:downloads`, save images/files with progress & folder picker)
-  - Session persistence & restore on restart, pinned tabs, and tab groups / workspaces
-  - Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`) & Reader mode
-  - Audio indicator & mute per tab, private / incognito windows, multiple profiles
-  - Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
-  - Custom config file (`~/.config/vim-browser/config.toml` for keybindings, search bangs, homepage) & native macOS `.app` bundle
+  - [x] Session persistence & restore on restart + pinned tabs (`p` in sidebar / `gp` / `:pin`)
+  - [ ] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`) & Reader mode
+  - [ ] Downloads manager (`:downloads`, save images/files with `si` hint, progress & history)
+  - [ ] Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
+  - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles
+  - [ ] Native macOS `.app` bundle (`/Applications/VimBrowser.app`), auto-update via GitHub Releases, and custom config file (`~/.config/vim-browser/config.toml`)
 - [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)

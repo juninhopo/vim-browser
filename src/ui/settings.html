@@ -337,6 +337,16 @@
           <span class="pill on" id="autofocusPill">ON</span>
         </div>
       </div>
+
+      <div class="row" data-item="restore_session">
+        <div class="row-info">
+          <div class="row-label">Restore Previous Session on Startup</div>
+          <div class="row-desc">Automatically reopen all tabs (including pinned tabs) when launching vim-browser</div>
+        </div>
+        <div class="control">
+          <span class="pill on" id="sessionPill">ON</span>
+        </div>
+      </div>
     </div>
 
     <div class="section">
@@ -420,6 +430,7 @@
       const enginePill = document.getElementById("enginePill");
       const sidebarPill = document.getElementById("sidebarPill");
       const autofocusPill = document.getElementById("autofocusPill");
+      const sessionPill = document.getElementById("sessionPill");
       const engineModal = document.getElementById("engineModal");
       const engineList = document.getElementById("engineList");
       const importModal = document.getElementById("importModal");
@@ -441,6 +452,7 @@
           search_engine: "duckduckgo",
           sidebar_visible: true,
           block_autofocus: true,
+          restore_session: true,
         },
       };
 
@@ -476,6 +488,9 @@
 
         autofocusPill.textContent = state.config.block_autofocus ? "ON" : "OFF";
         autofocusPill.className = state.config.block_autofocus ? "pill on" : "pill off";
+
+        sessionPill.textContent = state.config.restore_session ? "ON" : "OFF";
+        sessionPill.className = state.config.restore_session ? "pill on" : "pill off";
       }
 
       function renderEngineModal() {
@@ -595,6 +610,12 @@
         }
         if (item === "block_autofocus") {
           state.config.block_autofocus = !state.config.block_autofocus;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "restore_session") {
+          state.config.restore_session = !state.config.restore_session;
           render();
           saveConfig();
           return;
