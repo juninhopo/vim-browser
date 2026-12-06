@@ -164,6 +164,24 @@
       color: #34d399;
       flex-shrink: 0;
     }
+    .audio-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #34d399;
+      font-size: 11px;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .audio-btn:hover {
+      background: rgba(52, 211, 153, 0.16);
+    }
+    .audio-btn.muted {
+      color: #f87171;
+    }
     .pin-sep {
       height: 1px;
       background: #1e2636;
@@ -521,6 +539,18 @@
           row.appendChild(idxSpan);
           row.appendChild(fav);
           row.appendChild(meta);
+          if (tab.playing_audio || tab.muted) {
+            const audioBtn = document.createElement("button");
+            audioBtn.type = "button";
+            audioBtn.className = tab.muted ? "audio-btn muted" : "audio-btn";
+            audioBtn.textContent = tab.muted ? "🔇" : "🔊";
+            audioBtn.title = tab.muted ? "Unmute tab (m)" : "Mute tab (m)";
+            audioBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              ipcSend({ type: "toggle_mute_tab", index: realIdx });
+            });
+            row.appendChild(audioBtn);
+          }
           if (tab.pinned) {
             const pin = document.createElement("span");
             pin.className = "pin-dot";
@@ -737,6 +767,10 @@
           case "p":
             e.preventDefault();
             ipcSend({ type: "toggle_pin_tab", index: state.cursor });
+            break;
+          case "m":
+            e.preventDefault();
+            ipcSend({ type: "toggle_mute_tab", index: state.cursor });
             break;
           case "x":
           case "d":

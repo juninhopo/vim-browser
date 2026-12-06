@@ -74,6 +74,14 @@ pub enum IpcMessage {
         #[serde(default)]
         index: Option<usize>,
     },
+    ToggleMuteTab {
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    UpdateAudio {
+        playing: bool,
+        muted: bool,
+    },
     FocusSidebar,
     FocusPage,
     ToggleSidebar,
@@ -148,6 +156,8 @@ pub struct TabSummary {
     pub title: String,
     pub url: String,
     pub pinned: bool,
+    pub playing_audio: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

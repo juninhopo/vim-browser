@@ -104,7 +104,7 @@ cargo run -- https://news.ycombinator.com
 | `K` / `gt` | Next tab (`2gt` jumps to tab 2; `Cmd+1..9` also works) |
 | `gm` / `:stats` | Open live System Monitor (RAM/CPU per tab) |
 
-**Inside the Left Sidebar (`Ctrl+h`):** `j`/`k` navigate · `J`/`K` reorder tabs · `<`/`>`/`=` resize sidebar · `gg`/`G` top/bottom · `/` filter tabs · `x`/`d` close · `t` new tab · `Enter`/`l`/`Ctrl+l` jump to page.
+**Inside the Left Sidebar (`Ctrl+h`):** `j`/`k` navigate · `J`/`K` reorder tabs · `p` pin/unpin · `m` mute/unmute tab · `<`/`>`/`=` resize sidebar · `gg`/`G` top/bottom · `/` filter tabs · `x`/`d` close · `t` new tab · `Enter`/`l`/`Ctrl+l` jump to page.
 
 ### Find & Visual Mode
 
@@ -182,6 +182,7 @@ cargo run -- https://news.ycombinator.com
   - [x] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`)
   - [x] Downloads manager (`:downloads` / `gd`, save images via `si` hint, native WebView downloads, reveal in Finder)
   - [x] Video sites support (YouTube, Twitch, streaming players: native fullscreen, `PASS` mode, direct Vim play/seek/mute/speed & native macOS Picture-in-Picture)
-  - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles
+  - [x] Audio indicator & mute per tab (`🔊`/`🔇` + `m` in sidebar, works on background tabs)
+  - [ ] Private / incognito windows & multiple profiles
   - [x] Native macOS `.app` bundle (`/Applications/VimBrowser.app`) & auto-update via GitHub Releases (`:update` / Settings + release workflow)
 - [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)

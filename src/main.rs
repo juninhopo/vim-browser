@@ -446,6 +446,7 @@ fn main() -> wry::Result<()> {
                 match &msg {
                     IpcMessage::RequestStats
                     | IpcMessage::UpdateMeta { .. }
+                    | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
                     _ => log_line(&format!("ipc tab={tab_id} msg={msg:?}")),
                 }
@@ -626,6 +627,12 @@ fn main() -> wry::Result<()> {
                 IpcMessage::TogglePinTab { index } => {
                     tab_manager.toggle_pin_tab(&window, index);
                     store.save_session(tab_manager.export_session());
+                }
+                IpcMessage::ToggleMuteTab { index } => {
+                    tab_manager.toggle_mute_tab(index);
+                }
+                IpcMessage::UpdateAudio { playing, muted } => {
+                    tab_manager.update_audio(tab_id, playing, muted);
                 }
                 IpcMessage::FocusSidebar => {
                     tab_manager.focus_sidebar(&window);

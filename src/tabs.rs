@@ -88,6 +88,8 @@ pub struct Tab {
     pub is_settings: bool,
     pub is_downloads: bool,
     pub pinned: bool,
+    pub playing_audio: bool,
+    pub muted: bool,
     pub zoom: f64,
 }
 
@@ -371,6 +373,8 @@ impl TabManager {
                 is_settings: false,
                 is_downloads: false,
                 pinned,
+                playing_audio: false,
+                muted: false,
                 zoom: 1.0,
             },
         );
@@ -1046,6 +1050,29 @@ impl TabManager {
         }
     }
 
+    pub fn update_audio(&mut self, tab_id: usize, playing: bool, muted: bool) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            if tab.playing_audio != playing || tab.muted != muted {
+                tab.playing_audio = playing;
+                tab.muted = muted;
+                self.broadcast_tabs();
+            }
+        }
+    }
+
+    pub fn toggle_mute_tab(&mut self, index: Option<usize>) {
+        let idx = index.unwrap_or(self.active);
+        let Some(tab) = self.tabs.get_mut(idx) else {
+            return;
+        };
+        tab.muted = !tab.muted;
+        let muted = tab.muted;
+        let script = format!("window.__VIM_SET_MUTED__ && window.__VIM_SET_MUTED__({muted});");
+        let _ = tab.webview.evaluate_script(&script);
+        self.broadcast_tabs();
+        self.toast_active(if muted { "Tab muted" } else { "Tab unmuted" }, false);
+    }
+
     pub fn snapshot(&self) -> TabsSnapshot {
         TabsSnapshot {
             active: self.active,
@@ -1056,6 +1083,8 @@ impl TabManager {
                     title: t.title.clone(),
                     url: t.url.clone(),
                     pinned: t.pinned,
+                    playing_audio: t.playing_audio,
+                    muted: t.muted,
                 })
                 .collect(),
         }
@@ -1149,6 +1178,8 @@ impl TabManager {
             is_settings: false,
             is_downloads: false,
             pinned: false,
+            playing_audio: false,
+            muted: false,
             zoom: 1.0,
         });
         self.active = self.tabs.len() - 1;
@@ -1325,6 +1356,8 @@ impl TabManager {
             is_settings: true,
             is_downloads: false,
             pinned: false,
+            playing_audio: false,
+            muted: false,
             zoom: 1.0,
         });
         self.active = self.tabs.len() - 1;
@@ -1438,6 +1471,8 @@ impl TabManager {
             is_settings: false,
             is_downloads: true,
             pinned: false,
+            playing_audio: false,
+            muted: false,
             zoom: 1.0,
         });
         self.active = self.tabs.len() - 1;

@@ -156,3 +156,57 @@
 
   document.addEventListener("fullscreenchange", onFullscreenChange);
   document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+
+  // -------------------- TAB AUDIO DETECTION & MUTE --------------------
+
+  let tabMutedOverride = null; // null | boolean
+  let lastAudioPlaying = false;
+  let lastAudioMuted = false;
+
+  function applyTabMute() {
+    if (tabMutedOverride === null) return;
+    const media = queryAllDeep("video, audio");
+    for (const m of media) {
+      if (m.muted !== tabMutedOverride) {
+        m.muted = tabMutedOverride;
+      }
+    }
+  }
+
+  function pollAudioState() {
+    const media = queryAllDeep("video, audio");
+    let playing = false;
+    let allMuted = true;
+    let hasMedia = false;
+
+    for (const m of media) {
+      if (tabMutedOverride !== null && m.muted !== tabMutedOverride) {
+        m.muted = tabMutedOverride;
+      }
+      if (!m.paused && !m.ended && m.readyState >= 2) {
+        playing = true;
+        hasMedia = true;
+        if (!m.muted && m.volume > 0) {
+          allMuted = false;
+        }
+      }
+    }
+
+    const muted = tabMutedOverride !== null ? tabMutedOverride : hasMedia && allMuted;
+    if (playing !== lastAudioPlaying || muted !== lastAudioMuted) {
+      lastAudioPlaying = playing;
+      lastAudioMuted = muted;
+      ipcSend({ type: "update_audio", playing, muted });
+    }
+  }
+
+  window.__VIM_SET_MUTED__ = (muted) => {
+    tabMutedOverride = Boolean(muted);
+    applyTabMute();
+    pollAudioState();
+  };
+
+  for (const evName of ["play", "pause", "ended", "volumechange"]) {
+    document.addEventListener(evName, () => pollAudioState(), true);
+  }
+  setInterval(pollAudioState, 1200);
