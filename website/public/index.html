@@ -25,6 +25,7 @@
     html, body {
       margin: 0;
       padding: 0;
+      color-scheme: dark;
       background: var(--bg);
       color: var(--text);
       font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
@@ -171,12 +172,12 @@
       color: var(--emerald);
     }
     .install-box {
-      max-width: 680px;
+      max-width: 780px;
       margin: 0 auto;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 14px 16px;
+      padding: 16px 18px;
       text-align: left;
     }
     .install-head {
@@ -205,9 +206,10 @@
     .install-code {
       margin: 0;
       font-size: 12px;
+      line-height: 1.7;
       color: #d1fae5;
-      overflow-x: auto;
-      white-space: pre;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     .section {
       padding: 40px 0;
@@ -352,7 +354,10 @@
           <span>INSTALL FROM TERMINAL (ALWAYS LATEST RELEASE)</span>
           <button class="copy-btn" id="copyBtn" type="button">Copy</button>
         </div>
-        <pre class="install-code" id="installCmd">curl -sL https://github.com/juninhopo/vim-browser/releases/latest/download/VimBrowser-macos-arm64.tar.gz | tar -xz -C /Applications && xattr -dr com.apple.quarantine /Applications/VimBrowser.app && open /Applications/VimBrowser.app</pre>
+        <pre class="install-code" id="installCmd">curl -sL https://github.com/juninhopo/vim-browser/releases/latest/download/VimBrowser-macos-arm64.tar.gz \
+  | tar -xz -C /Applications \
+  && xattr -dr com.apple.quarantine /Applications/VimBrowser.app \
+  && open /Applications/VimBrowser.app</pre>
       </div>
     </section>
 
