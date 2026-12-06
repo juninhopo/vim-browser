@@ -19,6 +19,7 @@ use tao::{
 pub const HOME_URL: &str = "https://duckduckgo.com";
 pub const RUNTIME_JS: &str = include_str!("runtime.js");
 pub const INSPECTOR_JS: &str = include_str!("inspector.js");
+pub const INSPECTOR_HTML: &str = include_str!("inspector.html");
 pub const SIDEBAR_HTML: &str = include_str!("sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("dashboard.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -226,7 +227,9 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
                 match &msg {
-                    IpcMessage::RequestStats | IpcMessage::UpdateMeta { .. } => {}
+                    IpcMessage::RequestStats
+                    | IpcMessage::UpdateMeta { .. }
+                    | IpcMessage::InspectorSnapshot { .. } => {}
                     _ => log_line(&format!("ipc tab={tab_id} msg={msg:?}")),
                 }
                 match msg {
@@ -326,12 +329,26 @@ fn main() -> wry::Result<()> {
                 IpcMessage::ResizeSidebar { delta } => {
                     tab_manager.resize_sidebar(&window, delta);
                 }
-                IpcMessage::SetInspectorState {
-                    open,
-                    tab,
-                    height_vh,
-                } => {
-                    tab_manager.set_inspector_state(tab_id, open, tab, height_vh);
+                IpcMessage::OpenInspector { tab, focus } => {
+                    tab_manager.open_inspector(&window, tab, focus);
+                }
+                IpcMessage::CloseInspector => {
+                    tab_manager.close_inspector(&window);
+                }
+                IpcMessage::FocusInspector => {
+                    tab_manager.focus_inspector();
+                }
+                IpcMessage::ResizeInspector { delta_pct } => {
+                    tab_manager.resize_inspector(&window, delta_pct);
+                }
+                IpcMessage::StartElementPicker => {
+                    tab_manager.start_element_picker();
+                }
+                IpcMessage::InspectorCommand { action, payload } => {
+                    tab_manager.forward_inspector_command(&action, &payload);
+                }
+                IpcMessage::InspectorSnapshot { data } => {
+                    tab_manager.forward_inspector_snapshot(tab_id, &data);
                 }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {

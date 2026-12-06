@@ -62,7 +62,7 @@ cargo run -- https://news.ycombinator.com
 | `Ctrl+h` | Focus left tab sidebar |
 | `Ctrl+l` | Return focus from sidebar to page |
 | `Ctrl+b` / `:sb` | Toggle left sidebar visibility |
-| `t` / `Cmd+t` | Open new tab (pre-focuses `:open `) |
+| `t` / `Cmd+t` | Open new tab |
 | `x` / `Cmd+w` | Close current tab |
 | `X` / `Cmd+Shift+t` | Reopen last closed tab |
 | `J` / `gT` | Previous tab (in page) |

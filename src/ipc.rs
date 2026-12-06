@@ -65,13 +65,33 @@ pub enum IpcMessage {
     FocusPage,
     ToggleSidebar,
     ResizeSidebar { delta: i32 },
-    SetInspectorState { open: bool, tab: String, height_vh: u32 },
+    OpenInspector {
+        tab: Option<String>,
+        #[serde(default = "default_true")]
+        focus: bool,
+    },
+    CloseInspector,
+    FocusInspector,
+    ResizeInspector { delta_pct: i32 },
+    StartElementPicker,
+    InspectorCommand {
+        action: String,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
+    InspectorSnapshot {
+        data: serde_json::Value,
+    },
     OpenDashboard,
     RequestStats,
     Reload,
     GoBack,
     GoForward,
     Quit,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]

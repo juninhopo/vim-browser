@@ -108,6 +108,21 @@
     });
   } catch (_) {}
 
+  // Track closed Shadow DOM roots created by page scripts (cookie modals, widgets, etc.)
+  // so hints (`f`, `yi`, `gP`) can click buttons even inside closed Shadow DOMs.
+  const trackedShadowRoots = new WeakMap();
+  if (typeof Element !== "undefined" && Element.prototype && Element.prototype.attachShadow) {
+    const origAttachShadow = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) {
+      const root = origAttachShadow.call(this, init);
+      const tag = (this.tagName || "").toLowerCase();
+      if (tag !== "vim-browser-hud" && tag !== "vim-browser-highlight") {
+        trackedShadowRoots.set(this, root);
+      }
+      return root;
+    };
+  }
+
   let hud = null;
 
   function ipcSend(payload) {
@@ -161,7 +176,18 @@
 
   function isVisible(el, minSize = 1) {
     if (!el) return false;
-    const rect = el.getBoundingClientRect();
+    const off = el.__vimOffset;
+    const raw = el.getBoundingClientRect();
+    const rect = off
+      ? {
+          left: raw.left + off.x,
+          top: raw.top + off.y,
+          right: raw.right + off.x,
+          bottom: raw.bottom + off.y,
+          width: raw.width,
+          height: raw.height,
+        }
+      : raw;
     if (rect.width < minSize || rect.height < minSize) return false;
     if (
       rect.bottom <= 0 ||
@@ -171,7 +197,8 @@
     ) {
       return false;
     }
-    const style = window.getComputedStyle(el);
+    const view = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    const style = view.getComputedStyle(el);
     return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   }
 
@@ -247,8 +274,43 @@
     updateScrollIndicator();
   }
 
+  function queryAllDeep(selector, root = document, offsetX = 0, offsetY = 0) {
+    const results = [];
+    const seen = new Set();
+    const visit = (scope, ox, oy) => {
+      if (!scope || typeof scope.querySelectorAll !== "function") return;
+      for (const el of scope.querySelectorAll(selector)) {
+        if (hud && (el === hud.host || hud.host.contains(el))) continue;
+        if (el.tagName && el.tagName.toLowerCase() === "vim-browser-highlight") continue;
+        if (!seen.has(el)) {
+          seen.add(el);
+          el.__vimOffset = ox || oy ? { x: ox, y: oy } : null;
+          results.push(el);
+        }
+      }
+      for (const el of scope.querySelectorAll("*")) {
+        if (hud && el === hud.host) continue;
+        if (el.tagName && el.tagName.toLowerCase() === "vim-browser-highlight") continue;
+        const sr = el.shadowRoot || trackedShadowRoots.get(el);
+        if (sr) visit(sr, ox, oy);
+        if (el.tagName === "IFRAME") {
+          try {
+            if (el.contentDocument) {
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0) {
+                visit(el.contentDocument, ox + r.left, oy + r.top);
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    };
+    visit(root, offsetX, offsetY);
+    return results;
+  }
+
   function focusFirstInput() {
-    const candidates = document.querySelectorAll(
+    const candidates = queryAllDeep(
       'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([disabled]), textarea:not([disabled]), [contenteditable="true"], [role="textbox"], [role="searchbox"]'
     );
     for (const el of candidates) {
@@ -411,8 +473,11 @@
     showToast(msg, isError ? 3500 : 2200, Boolean(isError));
   };
 
-  window.__VIM_BROWSER_TABS__ = (snapshot) => {
+  window.__VIM_BROWSER_TABS__ = (snapshot, inspectorOpen) => {
     state.tabs = snapshot || { active: 0, tabs: [] };
+    if (typeof inspectorOpen === "boolean") {
+      state.inspectorOpen = inspectorOpen;
+    }
     renderTabs();
   };
 
@@ -798,13 +863,23 @@
   }
 
   function getHintAnchorRect(el) {
+    const off = el.__vimOffset;
+    let r = el.getBoundingClientRect();
     if (el.tagName === "A") {
       const heading = el.querySelector("h1, h2, h3, h4");
       if (heading && isVisible(heading, 4)) {
-        return heading.getBoundingClientRect();
+        r = heading.getBoundingClientRect();
       }
     }
-    return el.getBoundingClientRect();
+    if (!off) return r;
+    return {
+      left: r.left + off.x,
+      top: r.top + off.y,
+      right: r.right + off.x,
+      bottom: r.bottom + off.y,
+      width: r.width,
+      height: r.height,
+    };
   }
 
   function collectClickableTargets() {
@@ -824,7 +899,33 @@
       '[tabindex]:not([tabindex="-1"])',
     ].join(",");
 
-    const nodes = document.querySelectorAll(selector);
+    const nodes = queryAllDeep(selector);
+
+    // Also include non-semantic clickable buttons (e.g. <div style="cursor:pointer">)
+    // inside Shadow DOMs and dialogs (cookie banners like AdOpt / OneTrust / chat modals).
+    const modalCandidates = queryAllDeep(
+      'dialog div, dialog span, [role="dialog"] div, [role="dialog"] span'
+    );
+    for (const el of modalCandidates) {
+      if (el.children.length === 0 && (el.textContent || "").trim().length > 0) {
+        if (window.getComputedStyle(el).cursor === "pointer") {
+          nodes.push(el);
+        }
+      }
+    }
+    for (const host of document.querySelectorAll("*")) {
+      if (hud && host === hud.host) continue;
+      const sr = host.shadowRoot || trackedShadowRoots.get(host);
+      if (!sr) continue;
+      for (const el of sr.querySelectorAll("div, span")) {
+        if (el.children.length <= 1 && (el.textContent || "").trim().length > 0) {
+          if (window.getComputedStyle(el).cursor === "pointer") {
+            nodes.push(el);
+          }
+        }
+      }
+    }
+
     const seen = [];
     const targets = [];
 
@@ -849,7 +950,7 @@
   }
 
   function collectLinkTargets() {
-    const nodes = document.querySelectorAll("a[href]");
+    const nodes = queryAllDeep("a[href]");
     const targets = [];
     for (const el of nodes) {
       if (hud && el === hud.host) continue;
@@ -878,20 +979,20 @@
       targets.push({ el, rect, meta });
     };
 
-    for (const img of document.querySelectorAll("img")) {
+    for (const img of queryAllDeep("img")) {
       if (!isVisible(img, 20)) continue;
       const src = img.currentSrc || img.src;
       if (!src) continue;
       addIfUnique(img, img.getBoundingClientRect(), { kind: "img", url: src });
     }
 
-    for (const svg of document.querySelectorAll("svg")) {
+    for (const svg of queryAllDeep("svg")) {
       if (hud && hud.host.contains(svg)) continue;
       if (!isVisible(svg, 28)) continue;
       addIfUnique(svg, svg.getBoundingClientRect(), { kind: "svg" });
     }
 
-    const all = document.querySelectorAll("div, figure, section, article, span, a, picture");
+    const all = queryAllDeep("div, figure, section, article, span, a, picture");
     for (const el of all) {
       if (hud && el === hud.host) continue;
       if (!isVisible(el, 40)) continue;
@@ -913,7 +1014,7 @@
       "div[id], div[class]",
     ].join(",");
 
-    const nodes = document.querySelectorAll(selector);
+    const nodes = queryAllDeep(selector);
     const seen = [];
     const targets = [];
 
@@ -1150,6 +1251,12 @@
     hud.hintsLayer.innerHTML = "";
     hud.hintsLayer.appendChild(frag);
     hud.hintsLayer.style.display = "block";
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
 
     state.hints = { action, typed: "", items };
     setMode(MODES.HINTS);
@@ -1285,25 +1392,26 @@
       case "inspect":
       case "dev":
       case "devtools":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+        if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+        else ipcSend({ type: "open_inspector", tab: null, focus: true });
         break;
       case "elements":
       case "dom":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("elements");
+        ipcSend({ type: "open_inspector", tab: "elements", focus: true });
         break;
       case "console":
       case "con":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("console");
+        ipcSend({ type: "open_inspector", tab: "console", focus: true });
         break;
       case "network":
       case "net":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("network");
+        ipcSend({ type: "open_inspector", tab: "network", focus: true });
         break;
       case "storage":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.openTab("storage");
+        ipcSend({ type: "open_inspector", tab: "storage", focus: true });
         break;
       case "pick":
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.pickElement();
+        ipcSend({ type: "start_element_picker" });
         break;
       case "r":
       case "reload":
@@ -1453,9 +1561,10 @@
       } else if (seq === "gm") {
         ipcSend({ type: "open_dashboard" });
       } else if (seq === "gD") {
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+        if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+        else ipcSend({ type: "open_inspector", tab: null, focus: true });
       } else if (seq === "gP") {
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.pickElement();
+        ipcSend({ type: "start_element_picker" });
       } else if (seq === "gt") {
         if (explicitCount && explicitCount >= 1) {
           ipcSend({ type: "switch_tab", index: explicitCount - 1 });
@@ -1513,7 +1622,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        ipcSend({ type: "new_tab", url: null, open_cmd: true });
+        ipcSend({ type: "new_tab", url: null, open_cmd: false });
         break;
       case "x":
         e.preventDefault();
@@ -1648,9 +1757,9 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
-          // Grow page = shrink bottom Inspector.
-          window.__VIM_INSPECTOR__.resizeBy(-8);
+        if (state.inspectorOpen) {
+          // Grow page = shrink bottom Inspector split.
+          ipcSend({ type: "resize_inspector", delta_pct: -8 });
         } else {
           // Grow page = shrink left sidebar.
           ipcSend({ type: "resize_sidebar", delta: -30 });
@@ -1660,9 +1769,9 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
-          // Shrink page = grow bottom Inspector.
-          window.__VIM_INSPECTOR__.resizeBy(8);
+        if (state.inspectorOpen) {
+          // Shrink page = grow bottom Inspector split.
+          ipcSend({ type: "resize_inspector", delta_pct: 8 });
         } else {
           // Shrink page = grow left sidebar.
           ipcSend({ type: "resize_sidebar", delta: 30 });
@@ -1672,8 +1781,8 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        if (window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.isOpen()) {
-          window.__VIM_INSPECTOR__.resizeBy(0);
+        if (state.inspectorOpen) {
+          ipcSend({ type: "resize_inspector", delta_pct: 0 });
         } else {
           ipcSend({ type: "resize_sidebar", delta: 0 });
         }
@@ -1695,38 +1804,24 @@
     if ((e.metaKey && e.altKey && (e.key === "i" || e.key === "I")) || e.key === "F12") {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.toggle();
+      if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
+      else ipcSend({ type: "open_inspector", tab: null, focus: true });
       return;
     }
 
     // Global Ctrl pane shortcuts (Paty / tmux style) that work in every mode.
     if (e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === "h" || e.key === "H") {
-        // Inside Inspector right pane, Ctrl+h steps left into Inspector left pane first.
-        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
-          return;
-        }
         e.preventDefault();
         e.stopImmediatePropagation();
         ipcSend({ type: "focus_sidebar" });
         return;
       }
-      if (e.key === "l" || e.key === "L") {
-        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__ && window.__VIM_INSPECTOR__.handleKey(e)) {
-          return;
-        }
-      }
       if (e.key === "j" || e.key === "J") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.focus();
-        return;
-      }
-      if (e.key === "k" || e.key === "K") {
-        if (state.mode === MODES.INSPECT && window.__VIM_INSPECTOR__) {
+        if (state.inspectorOpen) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          window.__VIM_INSPECTOR__.blur();
+          ipcSend({ type: "focus_inspector" });
           return;
         }
       }
@@ -1755,7 +1850,7 @@
       if (e.key === "t" && !e.shiftKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        ipcSend({ type: "new_tab", url: null, open_cmd: true });
+        ipcSend({ type: "new_tab", url: null, open_cmd: false });
         return;
       }
       if (e.key === "T" && e.shiftKey) {
@@ -2411,20 +2506,8 @@
   }
 
   function ensureHudOnTop() {
-    if (!document.documentElement) return;
-    const inspHost = document.querySelector("vim-browser-inspector");
-    if (inspHost && hud && hud.host) {
-      // Keep order: [..., vim-browser-inspector, vim-browser-hud] so both beat any z-index: 2147483647 banner.
-      if (
-        document.documentElement.lastElementChild !== hud.host ||
-        hud.host.previousElementSibling !== inspHost
-      ) {
-        document.documentElement.appendChild(inspHost);
-        document.documentElement.appendChild(hud.host);
-      }
-      return;
-    }
-    if (hud && hud.host && document.documentElement.lastElementChild !== hud.host) {
+    if (!hud || !hud.host || !document.documentElement) return;
+    if (document.documentElement.lastElementChild !== hud.host) {
       document.documentElement.appendChild(hud.host);
     }
   }
@@ -2547,16 +2630,10 @@
       setMode(MODES.NORMAL);
     }
 
-    // Keep HUD & Inspector above late-injected sticky ads and cookie popovers (e.g. AdOpt).
+    // Keep HUD last in documentElement so sticky banners cannot paint over our status bar.
     if (document.documentElement && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => {
-        ensureHudOnTop();
-        scheduleTopLayerPromote();
-      });
+      const obs = new MutationObserver(() => ensureHudOnTop());
       obs.observe(document.documentElement, { childList: true });
-      if (document.body) {
-        obs.observe(document.body, { childList: true });
-      }
     }
   }
 

@@ -478,7 +478,7 @@
       });
 
       newTabBtn.addEventListener("click", () => {
-        ipcSend({ type: "new_tab", url: null, open_cmd: true });
+        ipcSend({ type: "new_tab", url: null, open_cmd: false });
       });
 
       window.addEventListener("keydown", (e) => {
@@ -501,7 +501,7 @@
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
           if (e.key === "t" && !e.shiftKey) {
             e.preventDefault();
-            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            ipcSend({ type: "new_tab", url: null, open_cmd: false });
             return;
           }
           if (e.key === "T" && e.shiftKey) {
@@ -608,7 +608,7 @@
           case "t":
           case "o":
             e.preventDefault();
-            ipcSend({ type: "new_tab", url: null, open_cmd: true });
+            ipcSend({ type: "new_tab", url: null, open_cmd: false });
             break;
           case ">":
             e.preventDefault();
