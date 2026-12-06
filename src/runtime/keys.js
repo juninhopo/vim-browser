@@ -105,6 +105,21 @@
       case "check-update":
         ipcSend({ type: "check_update" });
         break;
+      case "downloads":
+      case "dl":
+        if (arg) {
+          ipcSend({ type: "download_url", url: arg });
+        } else {
+          ipcSend({ type: "open_downloads" });
+        }
+        break;
+      case "download":
+        if (!arg) {
+          ipcSend({ type: "open_downloads" });
+        } else {
+          ipcSend({ type: "download_url", url: arg });
+        }
+        break;
       case "r":
       case "reload":
         ipcSend({ type: "reload" });
@@ -278,6 +293,10 @@
         focusFirstInput();
       } else if (seq === "gh") {
         ipcSend({ type: "request_library", kind: "history" });
+      } else if (seq === "gd") {
+        ipcSend({ type: "open_downloads" });
+      } else if (seq === "si") {
+        startHints("save_image");
       } else if (seq === "gI") {
         startHints("open_image");
       } else if (seq === "gm") {
@@ -319,7 +338,7 @@
       return;
     }
 
-    if (key === "g" || key === "y" || key === "z" || key === "m" || key === "'" || key === '"') {
+    if (key === "g" || key === "y" || key === "z" || key === "s" || key === "m" || key === "'" || key === '"') {
       e.preventDefault();
       e.stopImmediatePropagation();
       state.keyBuffer = key;

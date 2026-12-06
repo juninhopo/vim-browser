@@ -58,6 +58,109 @@
         .hint-matched {
           opacity: 0.38;
         }
+        .dl-card {
+          pointer-events: auto;
+          position: fixed;
+          top: 14px;
+          right: 14px;
+          width: 310px;
+          background: #0d111a;
+          border: 1px solid #233044;
+          border-radius: 10px;
+          padding: 11px 13px;
+          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+          cursor: pointer;
+          opacity: 0;
+          transform: translateX(24px) scale(0.97);
+          transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+          display: none;
+        }
+        .dl-card.show {
+          opacity: 1;
+          transform: translateX(0) scale(1);
+        }
+        .dl-card.done {
+          border-color: #34d399;
+        }
+        .dl-card.error {
+          border-color: #f87171;
+        }
+        .dl-top {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+        }
+        .dl-icon {
+          width: 24px;
+          height: 24px;
+          border-radius: 6px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 13px;
+          font-weight: 700;
+          flex-shrink: 0;
+          background: #14222c;
+          color: #38bdf8;
+        }
+        .dl-card.done .dl-icon {
+          background: #064e3b;
+          color: #34d399;
+        }
+        .dl-card.error .dl-icon {
+          background: rgba(248, 113, 113, 0.16);
+          color: #f87171;
+        }
+        .dl-meta {
+          flex: 1;
+          min-width: 0;
+        }
+        .dl-title {
+          font-size: 12px;
+          font-weight: 700;
+          color: #f3f4f6;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .dl-sub {
+          font-size: 10px;
+          color: #94a3b8;
+          margin-top: 2px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .dl-bar {
+          margin-top: 9px;
+          height: 3px;
+          border-radius: 999px;
+          background: #1b2333;
+          overflow: hidden;
+        }
+        .dl-bar-fill {
+          height: 100%;
+          width: 40%;
+          border-radius: 999px;
+          background: linear-gradient(90deg, #34d399, #38bdf8);
+        }
+        .dl-card.downloading .dl-bar-fill {
+          animation: dlSlide 1.1s ease-in-out infinite;
+        }
+        .dl-card.done .dl-bar-fill {
+          width: 100%;
+          background: #34d399;
+          animation: none;
+        }
+        .dl-card.error .dl-bar-fill {
+          width: 100%;
+          background: #f87171;
+          animation: none;
+        }
+        @keyframes dlSlide {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(320%); }
+        }
         .scroll-track {
           display: none;
           position: fixed;
@@ -473,6 +576,16 @@
         <div class="scroll-track" id="scrollTrack">
           <div class="scroll-thumb" id="scrollThumb"></div>
         </div>
+        <div class="dl-card" id="dlCard" title="Open Downloads (gd)">
+          <div class="dl-top">
+            <div class="dl-icon" id="dlIcon">↓</div>
+            <div class="dl-meta">
+              <div class="dl-title" id="dlTitle">Downloading...</div>
+              <div class="dl-sub" id="dlSub">Saving to ~/Downloads · gd to view</div>
+            </div>
+          </div>
+          <div class="dl-bar"><div class="dl-bar-fill"></div></div>
+        </div>
         <div class="picker-wrap" id="pickerWrap">
           <div class="picker-box">
             <div class="picker-head">
@@ -498,7 +611,8 @@
           <div class="help-body" id="helpBody">
             <table id="helpTable">
               <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
-              <tr><td>yi / I / yI</td><td>Copy image / open image / copy image URL</td></tr>
+              <tr><td>yi / si / I / yI</td><td>Copy / save / open image / copy image URL</td></tr>
+              <tr><td>gd / :downloads</td><td>Open Downloads manager (~/Downloads)</td></tr>
               <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
               <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
               <tr><td>Ctrl-j / Ctrl-k</td><td>Focus bottom Inspector / back up to page</td></tr>
@@ -548,6 +662,11 @@
         </div>
       </div>
     `;
+
+    const dlCard = shadow.getElementById("dlCard");
+    dlCard.addEventListener("click", () => {
+      ipcSend({ type: "open_downloads" });
+    });
 
     const pickerWrap = shadow.getElementById("pickerWrap");
     const pickerInputWrap = shadow.getElementById("pickerInputWrap");
@@ -735,6 +854,10 @@
       scrollEl: shadow.getElementById("scroll"),
       scrollTrack: shadow.getElementById("scrollTrack"),
       scrollThumb: shadow.getElementById("scrollThumb"),
+      dlCard,
+      dlIcon: shadow.getElementById("dlIcon"),
+      dlTitle: shadow.getElementById("dlTitle"),
+      dlSub: shadow.getElementById("dlSub"),
       helpEl: shadow.getElementById("help"),
       helpBody: shadow.getElementById("helpBody"),
       helpTable: shadow.getElementById("helpTable"),

@@ -84,6 +84,19 @@ impl Default for BrowserConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadEntry {
+    pub id: u64,
+    pub filename: String,
+    pub url: String,
+    pub path: String,
+    pub bytes: u64,
+    pub status: String, // "downloading" | "done" | "error"
+    #[serde(default)]
+    pub error: Option<String>,
+    pub created_at: u64,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct StoreData {
     #[serde(default)]
@@ -96,6 +109,8 @@ pub struct StoreData {
     pub quickmarks: BTreeMap<String, Quickmark>,
     #[serde(default)]
     pub history: Vec<HistoryEntry>,
+    #[serde(default)]
+    pub downloads: Vec<DownloadEntry>,
 }
 
 pub struct Store {
@@ -253,6 +268,102 @@ impl Store {
     pub fn save_session(&mut self, session: SavedSession) {
         self.data.session = session;
         self.save();
+    }
+
+    pub fn add_download(&mut self, filename: String, url: String, path: String, status: &str) -> u64 {
+        let id = self
+            .data
+            .downloads
+            .iter()
+            .map(|d| d.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        self.data.downloads.insert(
+            0,
+            DownloadEntry {
+                id,
+                filename,
+                url,
+                path,
+                bytes: 0,
+                status: status.to_string(),
+                error: None,
+                created_at: now_secs(),
+            },
+        );
+        if self.data.downloads.len() > 200 {
+            self.data.downloads.truncate(200);
+        }
+        self.save();
+        id
+    }
+
+    pub fn complete_download(
+        &mut self,
+        id: u64,
+        path: Option<String>,
+        filename: Option<String>,
+        bytes: u64,
+        err: Option<String>,
+    ) {
+        if let Some(d) = self.data.downloads.iter_mut().find(|d| d.id == id) {
+            if let Some(p) = path {
+                d.path = p;
+            }
+            if let Some(f) = filename {
+                d.filename = f;
+            }
+            d.bytes = bytes;
+            if let Some(e) = err {
+                d.status = "error".to_string();
+                d.error = Some(e);
+            } else {
+                d.status = "done".to_string();
+                d.error = None;
+            }
+            self.save();
+        }
+    }
+
+    pub fn complete_download_by_url(&mut self, url: &str, success: bool) -> Option<DownloadEntry> {
+        let entry = self
+            .data
+            .downloads
+            .iter_mut()
+            .find(|d| d.url == url && d.status == "downloading")?;
+        if success {
+            entry.status = "done".to_string();
+            if let Ok(meta) = fs::metadata(&entry.path) {
+                entry.bytes = meta.len();
+            }
+        } else {
+            entry.status = "error".to_string();
+            entry.error = Some("download failed".to_string());
+        }
+        let cloned = entry.clone();
+        self.save();
+        Some(cloned)
+    }
+
+    pub fn remove_download(&mut self, id: u64) -> bool {
+        let before = self.data.downloads.len();
+        self.data.downloads.retain(|d| d.id != id);
+        if self.data.downloads.len() != before {
+            self.save();
+            return true;
+        }
+        false
+    }
+
+    pub fn clear_downloads(&mut self) -> usize {
+        let before = self.data.downloads.len();
+        self.data.downloads.retain(|d| d.status == "downloading");
+        let removed = before.saturating_sub(self.data.downloads.len());
+        if removed > 0 {
+            self.save();
+        }
+        removed
     }
 
     pub fn path_display(&self) -> String {

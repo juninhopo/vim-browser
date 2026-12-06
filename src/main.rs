@@ -1,3 +1,4 @@
+mod downloads;
 mod ipc;
 mod metrics;
 mod storage;
@@ -39,6 +40,7 @@ pub const INSPECTOR_HTML: &str = include_str!("ui/inspector.html");
 pub const SIDEBAR_HTML: &str = include_str!("ui/sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
 pub const SETTINGS_HTML: &str = include_str!("ui/settings.html");
+pub const DOWNLOADS_HTML: &str = include_str!("ui/downloads.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOG_PATH: &str = "/tmp/vim-browser.log";
 
@@ -224,6 +226,12 @@ pub enum UserEvent {
         silent_if_current: bool,
     },
     UpdateInstalled(Result<String, String>),
+    NativeDownloadStarted { url: String, path: String, filename: String },
+    NativeDownloadCompleted { url: String, success: bool },
+    BgDownloadFinished {
+        id: u64,
+        res: Result<(std::path::PathBuf, u64), String>,
+    },
 }
 
 fn main() -> wry::Result<()> {
@@ -354,6 +362,73 @@ fn main() -> wry::Result<()> {
                     tab_manager.push_settings_if_open(&store, Some(&msg), true);
                 }
             },
+            Event::UserEvent(UserEvent::NativeDownloadStarted {
+                url,
+                path,
+                filename,
+            }) => {
+                log_line(&format!("download started: {filename} -> {path}"));
+                store.add_download(filename.clone(), url, path, "downloading");
+                tab_manager.download_card_active(
+                    "downloading",
+                    &filename,
+                    "Downloading to ~/Downloads · gd to view",
+                );
+                tab_manager.push_downloads_if_open(&store);
+            }
+            Event::UserEvent(UserEvent::NativeDownloadCompleted { url, success }) => {
+                if let Some(entry) = store.complete_download_by_url(&url, success) {
+                    if success {
+                        tab_manager.download_card_active(
+                            "done",
+                            &entry.filename,
+                            &format!(
+                                "Saved ({}) · press gd or click to open",
+                                downloads::format_bytes(entry.bytes)
+                            ),
+                        );
+                    } else {
+                        tab_manager.download_card_active(
+                            "error",
+                            &entry.filename,
+                            "Download failed",
+                        );
+                    }
+                    tab_manager.push_downloads_if_open(&store);
+                }
+            }
+            Event::UserEvent(UserEvent::BgDownloadFinished { id, res }) => {
+                match res {
+                    Ok((path, bytes)) => {
+                        let filename = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("download")
+                            .to_string();
+                        let path_s = path.display().to_string();
+                        store.complete_download(
+                            id,
+                            Some(path_s),
+                            Some(filename.clone()),
+                            bytes,
+                            None,
+                        );
+                        tab_manager.download_card_active(
+                            "done",
+                            &filename,
+                            &format!(
+                                "Saved ({}) · press gd or click to open",
+                                downloads::format_bytes(bytes)
+                            ),
+                        );
+                    }
+                    Err(err) => {
+                        store.complete_download(id, None, None, 0, Some(err.clone()));
+                        tab_manager.download_card_active("error", "Download failed", &err);
+                    }
+                }
+                tab_manager.push_downloads_if_open(&store);
+            }
             Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
                 match &msg {
                     IpcMessage::RequestStats
@@ -413,6 +488,73 @@ fn main() -> wry::Result<()> {
                         };
                         let _ = toast_proxy.send_event(event);
                     });
+                }
+                IpcMessage::SaveImage { url, referer } => {
+                    let fname = downloads::filename_from_url(&url, "png");
+                    let id = store.add_download(fname.clone(), url.clone(), String::new(), "downloading");
+                    tab_manager.download_card_active("downloading", &fname, "Saving to ~/Downloads...");
+                    tab_manager.push_downloads_if_open(&store);
+                    let dl_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = downloads::download_url_to_disk(&url, referer.as_deref());
+                        let _ = dl_proxy.send_event(UserEvent::BgDownloadFinished { id, res });
+                    });
+                }
+                IpcMessage::SaveImageBase64 { data_url } => {
+                    let id = store.add_download(
+                        "image.png".to_string(),
+                        "data:image".to_string(),
+                        String::new(),
+                        "downloading",
+                    );
+                    tab_manager.download_card_active("downloading", "image.png", "Saving to ~/Downloads...");
+                    tab_manager.push_downloads_if_open(&store);
+                    let dl_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = downloads::save_data_url_to_disk(&data_url);
+                        let _ = dl_proxy.send_event(UserEvent::BgDownloadFinished { id, res });
+                    });
+                }
+                IpcMessage::DownloadUrl { url } => {
+                    let target = ipc::normalize_target_with_engine(
+                        &url,
+                        &store.data.config.search_engine,
+                        &store.data.config.home_url,
+                    );
+                    let fname = downloads::filename_from_url(&target, "");
+                    let id = store.add_download(fname.clone(), target.clone(), String::new(), "downloading");
+                    tab_manager.download_card_active("downloading", &fname, "Downloading to ~/Downloads...");
+                    tab_manager.push_downloads_if_open(&store);
+                    let dl_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = downloads::download_url_to_disk(&target, None);
+                        let _ = dl_proxy.send_event(UserEvent::BgDownloadFinished { id, res });
+                    });
+                }
+                IpcMessage::OpenDownloads => {
+                    if let Err(err) = tab_manager.open_downloads_tab(&window, &proxy) {
+                        eprintln!("failed to open downloads: {err}");
+                    } else {
+                        tab_manager.push_downloads_if_open(&store);
+                    }
+                }
+                IpcMessage::RequestDownloads => {
+                    tab_manager.push_downloads_if_open(&store);
+                }
+                IpcMessage::OpenDownloadedFile { path } => {
+                    downloads::open_file(&path);
+                }
+                IpcMessage::RevealDownloadedFile { path } => {
+                    downloads::reveal_in_finder(&path);
+                }
+                IpcMessage::RemoveDownload { id } => {
+                    if store.remove_download(id) {
+                        tab_manager.push_downloads_if_open(&store);
+                    }
+                }
+                IpcMessage::ClearDownloads => {
+                    store.clear_downloads();
+                    tab_manager.push_downloads_if_open(&store);
                 }
                 IpcMessage::UpdateMeta { title, url } => {
                     store.record_visit(&url, &title);

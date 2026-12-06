@@ -8,8 +8,9 @@ use wry::{
 };
 
 use crate::{
-    DASHBOARD_HTML, INSPECTOR_HTML, INSPECTOR_JS, RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML,
-    UserEvent,
+    DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, RUNTIME_JS, SETTINGS_HTML,
+    SIDEBAR_HTML, UserEvent,
+    downloads,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
     storage::{SavedSession, SavedTab, Store},
@@ -58,6 +59,7 @@ pub struct Tab {
     pub open_cmd_on_load: bool,
     pub is_dashboard: bool,
     pub is_settings: bool,
+    pub is_downloads: bool,
     pub pinned: bool,
     pub zoom: f64,
 }
@@ -258,6 +260,8 @@ impl TabManager {
         let target = normalize_target(url);
         let bounds = self.page_rect(window);
         let tab_proxy = proxy.clone();
+        let dl_start_proxy = proxy.clone();
+        let dl_done_proxy = proxy.clone();
         let tab_token = self.session_token.clone();
         let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
@@ -268,6 +272,32 @@ impl TabManager {
             .with_visible(activate)
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
+            .with_download_started_handler(move |url, dest| {
+                let suggested = dest
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| downloads::filename_from_url(&url, ""));
+                let target_path = downloads::unique_download_path(&suggested);
+                let filename = target_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("download")
+                    .to_string();
+                *dest = target_path.clone();
+                let _ = dl_start_proxy.send_event(UserEvent::NativeDownloadStarted {
+                    url,
+                    path: target_path.display().to_string(),
+                    filename,
+                });
+                true
+            })
+            .with_download_completed_handler(move |url, _path, success| {
+                let _ = dl_done_proxy.send_event(UserEvent::NativeDownloadCompleted {
+                    url,
+                    success,
+                });
+            })
             .with_ipc_handler(move |req| {
                 let body = req.body();
                 match parse_ipc(body, &tab_token) {
@@ -304,6 +334,7 @@ impl TabManager {
                 open_cmd_on_load,
                 is_dashboard: false,
                 is_settings: false,
+                is_downloads: false,
                 pinned,
                 zoom: 1.0,
             },
@@ -367,7 +398,7 @@ impl TabManager {
         let mut saved_active = 0usize;
 
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if tab.is_dashboard || tab.is_settings {
+            if tab.is_dashboard || tab.is_settings || tab.is_downloads {
                 continue;
             }
             if !tab.url.starts_with("http://") && !tab.url.starts_with("https://") {
@@ -463,7 +494,7 @@ impl TabManager {
         if idx >= self.tabs.len() {
             return;
         }
-        if self.tabs[idx].is_dashboard || self.tabs[idx].is_settings {
+        if self.tabs[idx].is_dashboard || self.tabs[idx].is_settings || self.tabs[idx].is_downloads {
             self.toast_active("System tabs cannot be pinned", true);
             return;
         }
@@ -505,7 +536,7 @@ impl TabManager {
         let was_active = index == self.active;
         let removed = self.tabs.remove(index);
         let _ = removed.webview.set_visible(false);
-        if !removed.is_dashboard && !removed.is_settings && !removed.url.is_empty() {
+        if !removed.is_dashboard && !removed.is_settings && !removed.is_downloads && !removed.url.is_empty() {
             self.closed_urls.push(removed.url);
             if self.closed_urls.len() > 30 {
                 self.closed_urls.remove(0);
@@ -842,6 +873,22 @@ impl TabManager {
         }
     }
 
+    pub fn download_card_active(&self, status: &str, title: &str, subtitle: &str) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let (Ok(s), Ok(t), Ok(sub)) = (
+            serde_json::to_string(status),
+            serde_json::to_string(title),
+            serde_json::to_string(subtitle),
+        ) {
+            let script = format!(
+                "window.__VIM_BROWSER_DOWNLOAD_CARD__ && window.__VIM_BROWSER_DOWNLOAD_CARD__({s}, {t}, {sub});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
     pub fn push_library_to_active(&self, kind: &str, data: &crate::storage::StoreData) {
         let Some(wv) = self.active_webview() else {
             return;
@@ -956,6 +1003,7 @@ impl TabManager {
             open_cmd_on_load: false,
             is_dashboard: true,
             is_settings: false,
+            is_downloads: false,
             pinned: false,
             zoom: 1.0,
         });
@@ -1131,6 +1179,7 @@ impl TabManager {
             open_cmd_on_load: false,
             is_dashboard: false,
             is_settings: true,
+            is_downloads: false,
             pinned: false,
             zoom: 1.0,
         });
@@ -1186,6 +1235,88 @@ impl TabManager {
         ) {
             let script = format!(
                 "window.__SETTINGS_UPDATE_INFO__ && window.__SETTINGS_UPDATE_INFO__({i_json}, {n_json}, {is_err});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn open_downloads_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) -> wry::Result<()> {
+        if let Some(existing_idx) = self.tabs.iter().position(|t| t.is_downloads) {
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            self.switch_to(window, existing_idx);
+            if let Some(tab) = self.tabs.get(existing_idx) {
+                let _ = tab.webview.focus();
+            }
+            return Ok(());
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let bounds = self.page_rect(window);
+        let tab_proxy = proxy.clone();
+        let dl_token = self.session_token.clone();
+        let dl_html = DOWNLOADS_HTML.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
+
+        let webview = WebViewBuilder::new()
+            .with_html(dl_html)
+            .with_bounds(bounds)
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                match parse_ipc(body, &dl_token) {
+                    Ok(msg) => {
+                        let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
+                    }
+                    Err(err) => {
+                        eprintln!("rejected downloads ipc message: {err}");
+                    }
+                }
+            })
+            .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
+
+        if let Some(prev) = self.tabs.get(self.active) {
+            let _ = prev.webview.set_visible(false);
+        }
+
+        self.tabs.push(Tab {
+            id,
+            webview,
+            title: "Downloads".to_string(),
+            url: "vim-browser://downloads".to_string(),
+            open_cmd_on_load: false,
+            is_dashboard: false,
+            is_settings: false,
+            is_downloads: true,
+            pinned: false,
+            zoom: 1.0,
+        });
+        self.active = self.tabs.len() - 1;
+        self.sidebar_focused = false;
+        self.inspector_focused = false;
+
+        if let Some(tab) = self.tabs.get(self.active) {
+            let _ = tab.webview.set_visible(true);
+            let _ = tab.webview.focus();
+        }
+
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        Ok(())
+    }
+
+    pub fn push_downloads_if_open(&self, store: &Store) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_downloads) else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(&store.data.downloads) {
+            let script = format!(
+                "window.__DOWNLOADS_UPDATE__ && window.__DOWNLOADS_UPDATE__({json});"
             );
             let _ = tab.webview.evaluate_script(&script);
         }

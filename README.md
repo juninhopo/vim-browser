@@ -84,9 +84,11 @@ cargo run -- https://news.ycombinator.com
 | `f` | Hint click (links, buttons, inputs) |
 | `F` | Hint open link in a new tab |
 | `yi` | Hint **copy image** (real bitmap to macOS clipboard) |
+| `si` | Hint **save image** directly to `~/Downloads` |
 | `I` / `gI` | Hint **open image** directly |
 | `yI` | Hint copy image URL |
 | `yl` | Hint copy link URL |
+| `gd` / `:downloads` | Open Vim Downloads Manager (`:dl <url>` downloads any URL) |
 
 ### Tabs & Left Sidebar
 
@@ -174,7 +176,7 @@ cargo run -- https://news.ycombinator.com
 - [ ] **Phase 6** — Daily-Driver Browser Essentials
   - [x] Session persistence & restore on restart + pinned tabs (`p` in sidebar / `gp` / `:pin`)
   - [x] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`)
-  - [ ] Downloads manager (`:downloads`, save images/files with `si` hint, progress & history)
+  - [x] Downloads manager (`:downloads` / `gd`, save images via `si` hint, native WebView downloads, reveal in Finder)
   - [ ] Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
   - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles
   - [x] Native macOS `.app` bundle (`/Applications/VimBrowser.app`) & auto-update via GitHub Releases (`:update` / Settings + release workflow)

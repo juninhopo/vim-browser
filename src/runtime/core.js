@@ -70,6 +70,7 @@
     click: "HINTS: CLICK",
     open_new_tab: "HINTS: NEW TAB",
     copy_image: "HINTS: COPY IMG",
+    save_image: "HINTS: SAVE IMG",
     open_image: "HINTS: OPEN IMG",
     copy_image_url: "HINTS: IMG URL",
     copy_link_url: "HINTS: LINK URL",
@@ -485,6 +486,34 @@
 
   window.__VIM_BROWSER_OPEN_CMD__ = (prefill) => {
     openCommandBar(typeof prefill === "string" ? prefill : "open ");
+  };
+
+  let dlCardTimer = null;
+
+  window.__VIM_BROWSER_DOWNLOAD_CARD__ = (status, title, subtitle) => {
+    if (!hud) mountHud();
+    if (!hud || !hud.dlCard) return;
+    hud.dlCard.classList.remove("downloading", "done", "error", "show");
+    hud.dlCard.style.display = "block";
+    hud.dlIcon.textContent = status === "done" ? "✓" : status === "error" ? "✕" : "↓";
+    hud.dlTitle.textContent = title || "Download";
+    hud.dlSub.textContent = subtitle || "Press gd to open Downloads";
+    hud.dlCard.classList.add(status || "downloading");
+    requestAnimationFrame(() => {
+      if (hud && hud.dlCard) hud.dlCard.classList.add("show");
+    });
+    if (dlCardTimer) clearTimeout(dlCardTimer);
+    if (status === "done" || status === "error") {
+      dlCardTimer = setTimeout(() => {
+        if (!hud || !hud.dlCard) return;
+        hud.dlCard.classList.remove("show");
+        setTimeout(() => {
+          if (hud && hud.dlCard && !hud.dlCard.classList.contains("show")) {
+            hud.dlCard.style.display = "none";
+          }
+        }, 260);
+      }, 4200);
+    }
   };
 
   window.__VIM_BROWSER_PICKER__ = (kind, data) => {

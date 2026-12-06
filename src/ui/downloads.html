@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Downloads — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #090c12;
+      color: #e5e7eb;
+      overflow: hidden;
+    }
+    .page {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 20px 24px 16px 24px;
+      gap: 14px;
+    }
+    .topbar {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      border-bottom: 1px solid #1b2333;
+      padding-bottom: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: #34d399;
+      letter-spacing: 0.04em;
+    }
+    .topbar-sub {
+      font-size: 11px;
+      color: #64748b;
+    }
+    .list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 14px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .row:hover {
+      background: #131926;
+    }
+    .row.selected {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.14);
+    }
+    .meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f3f4f6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sub {
+      font-size: 10px;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .size {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .badge-done { background: #064e3b; color: #34d399; }
+    .badge-downloading { background: #16222c; color: #38bdf8; }
+    .badge-error { background: rgba(248, 113, 113, 0.16); color: #f87171; }
+    .empty {
+      padding: 40px 16px;
+      text-align: center;
+      color: #64748b;
+      font-size: 12px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+      border-top: 1px solid #1b2333;
+      padding-top: 10px;
+    }
+    .footer kbd {
+      color: #34d399;
+      font-weight: 700;
+      font-family: inherit;
+    }
+    .footer-keys {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <h1>VIM-BROWSER — DOWNLOADS</h1>
+      <span class="topbar-sub" id="dirLabel">~/Downloads</span>
+    </div>
+
+    <div class="list" id="list"></div>
+
+    <div class="footer">
+      <div class="footer-keys">
+        <span><kbd>j/k</kbd> move</span>
+        <span><kbd>Enter/l</kbd> open file</span>
+        <span><kbd>r</kbd> reveal in Finder</span>
+        <span><kbd>y</kbd> copy path</span>
+        <span><kbd>x/dd</kbd> remove</span>
+        <span><kbd>c</kbd> clear</span>
+        <span><kbd>Ctrl+h</kbd> sidebar</span>
+        <span><kbd>q</kbd> close</span>
+      </div>
+      <span id="countLabel">0 items</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+      const listEl = document.getElementById("list");
+      const countLabel = document.getElementById("countLabel");
+
+      const state = {
+        items: [],
+        cursor: 0,
+        pendingKey: "",
+        pendingTimer: null,
+      };
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
+          }
+        } catch (_) {}
+      }
+
+      function fmtBytes(b) {
+        if (!b) return "—";
+        if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+        if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+        return `${b} B`;
+      }
+
+      function render() {
+        if (state.cursor >= state.items.length) {
+          state.cursor = Math.max(0, state.items.length - 1);
+        }
+        countLabel.textContent = `${state.items.length} items`;
+        listEl.innerHTML = "";
+
+        if (state.items.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No downloads yet. Press si on any page to save an image, or click a download link.";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        state.items.forEach((item, idx) => {
+          const row = document.createElement("div");
+          row.className = idx === state.cursor ? "row selected" : "row";
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = item.filename || "download";
+          const sub = document.createElement("div");
+          sub.className = "sub";
+          sub.textContent = item.error ? `Error: ${item.error} · ${item.url}` : `${item.path || item.url}`;
+          meta.appendChild(name);
+          meta.appendChild(sub);
+
+          const right = document.createElement("div");
+          right.className = "right";
+          const size = document.createElement("span");
+          size.className = "size";
+          size.textContent = fmtBytes(item.bytes);
+          const badge = document.createElement("span");
+          badge.className = `badge badge-${item.status || "done"}`;
+          badge.textContent = item.status || "done";
+          right.appendChild(size);
+          right.appendChild(badge);
+
+          row.appendChild(meta);
+          row.appendChild(right);
+          row.addEventListener("click", () => {
+            state.cursor = idx;
+            render();
+          });
+          row.addEventListener("dblclick", () => {
+            if (item.path && item.status === "done") {
+              ipcSend({ type: "open_downloaded_file", path: item.path });
+            }
+          });
+          listEl.appendChild(row);
+          if (idx === state.cursor) row.scrollIntoView({ block: "nearest" });
+        });
+      }
+
+      window.__DOWNLOADS_UPDATE__ = (items) => {
+        state.items = Array.isArray(items) ? items : [];
+        render();
+      };
+
+      window.addEventListener("keydown", (e) => {
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            ipcSend({ type: "focus_sidebar" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "w") {
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            return;
+          }
+          if (/^[1-9]$/.test(e.key)) {
+            e.preventDefault();
+            ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
+            return;
+          }
+          return;
+        }
+        if (e.altKey) return;
+
+        const key = e.key;
+        const cur = state.items[state.cursor];
+
+        const clearPending = () => {
+          state.pendingKey = "";
+          if (state.pendingTimer) {
+            clearTimeout(state.pendingTimer);
+            state.pendingTimer = null;
+          }
+        };
+
+        if (state.pendingKey) {
+          const seq = state.pendingKey + key;
+          clearPending();
+          if (seq === "gg") {
+            e.preventDefault();
+            state.cursor = 0;
+            render();
+          } else if (seq === "dd" && cur) {
+            e.preventDefault();
+            ipcSend({ type: "remove_download", id: cur.id });
+          }
+          return;
+        }
+
+        if (key === "g" || key === "d") {
+          e.preventDefault();
+          state.pendingKey = key;
+          state.pendingTimer = setTimeout(clearPending, 800);
+          return;
+        }
+
+        switch (key) {
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            if (state.items.length > 0) {
+              state.cursor = (state.cursor + 1) % state.items.length;
+              render();
+            }
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            if (state.items.length > 0) {
+              state.cursor = (state.cursor - 1 + state.items.length) % state.items.length;
+              render();
+            }
+            break;
+          case "G":
+            e.preventDefault();
+            if (state.items.length > 0) {
+              state.cursor = state.items.length - 1;
+              render();
+            }
+            break;
+          case "Enter":
+          case "l":
+            e.preventDefault();
+            if (cur && cur.path && cur.status === "done") {
+              ipcSend({ type: "open_downloaded_file", path: cur.path });
+            }
+            break;
+          case "r":
+            e.preventDefault();
+            if (cur && cur.path) {
+              ipcSend({ type: "reveal_downloaded_file", path: cur.path });
+            }
+            break;
+          case "y":
+            e.preventDefault();
+            if (cur && cur.path) {
+              ipcSend({ type: "copy_text", text: cur.path });
+            }
+            break;
+          case "x":
+            e.preventDefault();
+            if (cur) ipcSend({ type: "remove_download", id: cur.id });
+            break;
+          case "c":
+            e.preventDefault();
+            ipcSend({ type: "clear_downloads" });
+            break;
+          case "q":
+          case "Escape":
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            break;
+          case "J":
+            e.preventDefault();
+            ipcSend({ type: "prev_tab" });
+            break;
+          case "K":
+            e.preventDefault();
+            ipcSend({ type: "next_tab" });
+            break;
+        }
+      });
+
+      render();
+      ipcSend({ type: "ready" });
+      ipcSend({ type: "request_downloads" });
+    })();
+  </script>
+</body>
+</html>

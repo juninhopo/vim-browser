@@ -346,6 +346,32 @@
         return;
       }
       ipcSend({ type: "copy_image", url, referer: window.location.href });
+      return;
+    }
+
+    if (action === "save_image") {
+      showToast("Saving image...", 1500);
+      if (meta.kind === "svg") {
+        svgToPngDataUrl(el)
+          .then((dataUrl) => ipcSend({ type: "save_image_base64", data_url: dataUrl }))
+          .catch((err) => showToast(`Save SVG failed: ${err.message}`, 3000, true));
+        return;
+      }
+      const url = meta.url;
+      if (url.startsWith("data:")) {
+        ipcSend({ type: "save_image_base64", data_url: url });
+        return;
+      }
+      if (url.startsWith("blob:")) {
+        try {
+          const dataUrl = blobImgToPngDataUrl(el);
+          ipcSend({ type: "save_image_base64", data_url: dataUrl });
+        } catch (err) {
+          showToast(`Save blob image failed: ${err.message}`, 3000, true);
+        }
+        return;
+      }
+      ipcSend({ type: "save_image", url, referer: window.location.href });
     }
   }
 
@@ -381,6 +407,7 @@
     const codes = generateHintCodes(rawTargets.length);
     const isImageAction =
       action === "copy_image" ||
+      action === "save_image" ||
       action === "open_image" ||
       action === "copy_image_url" ||
       action === "inspect_pick";
