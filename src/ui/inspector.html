@@ -206,6 +206,31 @@
       font: inherit;
       font-size: 12px;
     }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .head {
+      background: #eef2f6;
+      border-color: #cbd5e1;
+    }
+    html[data-theme="light"] .tab-btn { color: #475569; }
+    html[data-theme="light"] .tab-btn.active { background: #ffffff; color: #059669; }
+    html[data-theme="light"] .pane-left { border-color: #cbd5e1; }
+    html[data-theme="light"] .selected { background: rgba(5, 150, 105, 0.16) !important; color: #0f172a; }
+    html[data-theme="light"] .mono-box,
+    html[data-theme="light"] .code-pre,
+    html[data-theme="light"] .prompt {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .prompt-input { color: #0f172a; }
+    html[data-theme="light"] .t-tag,
+    html[data-theme="light"] .kv .k { color: #0284c7; }
+    html[data-theme="light"] .t-cls,
+    html[data-theme="light"] .detail-head { color: #059669; }
+    html[data-theme="light"] .kv .v { color: #1e293b; }
   </style>
 </head>
 <body>
@@ -905,6 +930,10 @@
         getTab() {
           return state.tab;
         },
+      };
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
       };
 
       ipcSend({ type: "ready" });

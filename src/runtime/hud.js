@@ -571,8 +571,46 @@
           font: inherit;
           font-size: 12px;
         }
+        .hud-root[data-theme="light"] {
+          color: #0f172a;
+        }
+        .hud-root[data-theme="light"] .bar {
+          background: rgba(241, 245, 249, 0.97);
+          border-top-color: #cbd5e1;
+        }
+        .hud-root[data-theme="light"] .url,
+        .hud-root[data-theme="light"] .scroll {
+          color: #475569;
+        }
+        .hud-root[data-theme="light"] .cmd-input,
+        .hud-root[data-theme="light"] .help-search,
+        .hud-root[data-theme="light"] .picker-input {
+          color: #0f172a;
+        }
+        .hud-root[data-theme="light"] .help,
+        .hud-root[data-theme="light"] .picker-box,
+        .hud-root[data-theme="light"] .dl-card {
+          background: #ffffff;
+          border-color: #cbd5e1;
+          color: #0f172a;
+        }
+        .hud-root[data-theme="light"] .help-head,
+        .hud-root[data-theme="light"] .picker-head,
+        .hud-root[data-theme="light"] .picker-foot,
+        .hud-root[data-theme="light"] .help-search-wrap,
+        .hud-root[data-theme="light"] .picker-input-wrap {
+          background: #f1f5f9;
+          border-color: #e2e8f0;
+        }
+        .hud-root[data-theme="light"] .help td:first-child { color: #0284c7; }
+        .hud-root[data-theme="light"] .help td:last-child,
+        .hud-root[data-theme="light"] .picker-title,
+        .hud-root[data-theme="light"] .dl-title { color: #0f172a; }
+        .hud-root[data-theme="light"] .help h3,
+        .hud-root[data-theme="light"] .picker-title-head,
+        .hud-root[data-theme="light"] .tab-count { color: #059669; }
       </style>
-      <div class="hud-root">
+      <div class="hud-root" id="hudRoot">
         <div class="hints-layer" id="hintsLayer"></div>
         <div class="scroll-track" id="scrollTrack">
           <div class="scroll-thumb" id="scrollThumb"></div>
@@ -844,6 +882,7 @@
     } catch (_) {}
     hud = {
       host,
+      rootEl: shadow.getElementById("hudRoot"),
       hintsLayer: shadow.getElementById("hintsLayer"),
       tabStrip: shadow.getElementById("tabStrip"),
       tabCountEl: shadow.getElementById("tabCount"),
@@ -875,6 +914,9 @@
       pickerInput,
       pickerList: shadow.getElementById("pickerList"),
     };
+    if (state.theme && hud.rootEl) {
+      hud.rootEl.dataset.theme = state.theme;
+    }
     renderHud();
     renderTabs();
   }

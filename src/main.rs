@@ -190,7 +190,7 @@ fn setup_macos_edit_menu() {
 fn set_dock_icon(_png_bytes: &[u8]) {}
 
 #[cfg(target_os = "macos")]
-fn style_macos_window_bg(window: &tao::window::Window) {
+pub fn style_macos_window_bg(window: &tao::window::Window, light: bool) {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use tao::platform::macos::WindowExtMacOS;
@@ -200,12 +200,17 @@ fn style_macos_window_bg(window: &tao::window::Window) {
         if ns_win.is_null() {
             return;
         }
-        // Obsidian #0d111a (13, 17, 26)
+        // Dark: Obsidian #0d111a | Light: Slate #eef2f6
+        let (r, g, b) = if light {
+            (238.0_f64 / 255.0, 242.0_f64 / 255.0, 246.0_f64 / 255.0)
+        } else {
+            (13.0_f64 / 255.0, 17.0_f64 / 255.0, 26.0_f64 / 255.0)
+        };
         let color: *mut AnyObject = msg_send![
             class!(NSColor),
-            colorWithSRGBRed: 13.0_f64 / 255.0,
-            green: 17.0_f64 / 255.0,
-            blue: 26.0_f64 / 255.0,
+            colorWithSRGBRed: r,
+            green: g,
+            blue: b,
             alpha: 1.0_f64
         ];
         if !color.is_null() {
@@ -218,7 +223,7 @@ fn style_macos_window_bg(window: &tao::window::Window) {
 fn setup_macos_edit_menu() {}
 
 #[cfg(not(target_os = "macos"))]
-fn style_macos_window_bg(_window: &tao::window::Window) {}
+pub fn style_macos_window_bg(_window: &tao::window::Window, _light: bool) {}
 
 pub enum UserEvent {
     Ipc { tab_id: usize, msg: IpcMessage },
@@ -273,9 +278,15 @@ fn main() -> wry::Result<()> {
     let window = window_builder
         .build(&event_loop)
         .expect("failed to create window");
-    style_macos_window_bg(&window);
+    let is_light = store.data.config.theme == "light";
+    style_macos_window_bg(&window, is_light);
 
-    let mut tab_manager = TabManager::new(&window, &proxy, store.data.config.sidebar_visible)?;
+    let mut tab_manager = TabManager::new(
+        &window,
+        &proxy,
+        store.data.config.sidebar_visible,
+        &store.data.config.theme,
+    )?;
     let restored = if cli_arg.is_none() && store.data.config.restore_session {
         tab_manager
             .restore_session(&window, &proxy, &store.data.session)
@@ -761,7 +772,9 @@ fn main() -> wry::Result<()> {
                     tab_manager.push_settings_if_open(&store, None, false);
                 }
                 IpcMessage::UpdateConfig { config } => {
+                    let theme = config.theme.clone();
                     store.update_config(config);
+                    tab_manager.set_theme(&window, &theme);
                     tab_manager.push_settings_if_open(&store, None, false);
                 }
                 IpcMessage::ClearHistory => {

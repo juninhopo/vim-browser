@@ -138,6 +138,18 @@
       gap: 14px;
       flex-wrap: wrap;
     }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .topbar,
+    html[data-theme="light"] .footer { border-color: #e2e8f0; }
+    html[data-theme="light"] .topbar h1,
+    html[data-theme="light"] .footer kbd { color: #059669; }
+    html[data-theme="light"] .row,
+    html[data-theme="light"] .empty { background: #ffffff; border-color: #cbd5e1; }
+    html[data-theme="light"] .row.selected { background: rgba(5, 150, 105, 0.1); border-color: #059669; }
+    html[data-theme="light"] .name { color: #0f172a; }
   </style>
 </head>
 <body>
@@ -381,6 +393,10 @@
             break;
         }
       });
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+      };
 
       render();
       ipcSend({ type: "ready" });

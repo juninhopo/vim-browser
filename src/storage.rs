@@ -52,6 +52,8 @@ pub struct BrowserConfig {
     pub home_url: String,
     #[serde(default = "default_search_engine")]
     pub search_engine: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
     #[serde(default = "default_true")]
@@ -68,6 +70,10 @@ fn default_search_engine() -> String {
     "duckduckgo".to_string()
 }
 
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -77,6 +83,7 @@ impl Default for BrowserConfig {
         Self {
             home_url: default_home_url(),
             search_engine: default_search_engine(),
+            theme: default_theme(),
             sidebar_visible: true,
             block_autofocus: true,
             restore_session: true,

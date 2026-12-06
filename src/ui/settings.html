@@ -269,6 +269,64 @@
       font-weight: 700;
       color: #34d399;
     }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .topbar,
+    html[data-theme="light"] .footer {
+      border-color: #e2e8f0;
+    }
+    html[data-theme="light"] .topbar h1,
+    html[data-theme="light"] .stat-val,
+    html[data-theme="light"] .footer kbd {
+      color: #059669;
+    }
+    html[data-theme="light"] .section-title {
+      color: #0284c7;
+    }
+    html[data-theme="light"] .stat-card,
+    html[data-theme="light"] .row,
+    html[data-theme="light"] .modal {
+      background: #ffffff;
+      border-color: #cbd5e1;
+    }
+    html[data-theme="light"] .row:hover {
+      background: #f1f5f9;
+    }
+    html[data-theme="light"] .row.selected,
+    html[data-theme="light"] .modal-opt.selected {
+      background: rgba(5, 150, 105, 0.1);
+      border-color: #059669;
+    }
+    html[data-theme="light"] .row-label,
+    html[data-theme="light"] .modal-opt-name {
+      color: #0f172a;
+    }
+    html[data-theme="light"] .text-input {
+      background: #f8fafc;
+      border-color: #cbd5e1;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .modal-head {
+      background: #f1f5f9;
+      border-color: #e2e8f0;
+    }
+    html[data-theme="light"] .pill {
+      background: #f1f5f9;
+      border-color: #cbd5e1;
+      color: #0284c7;
+    }
+    html[data-theme="light"] .pill.on {
+      background: #d1fae5;
+      border-color: #10b981;
+      color: #065f46;
+    }
+    html[data-theme="light"] .pill.off {
+      background: #e2e8f0;
+      border-color: #cbd5e1;
+      color: #475569;
+    }
   </style>
 </head>
 <body>
@@ -297,6 +355,16 @@
 
     <div class="section">
       <div class="section-title">General</div>
+
+      <div class="row" data-item="theme">
+        <div class="row-info">
+          <div class="row-label">Theme</div>
+          <div class="row-desc">Switch browser chrome, sidebar, HUD &amp; DevTools between Dark and Light (Enter to choose)</div>
+        </div>
+        <div class="control">
+          <span class="pill" id="themePill">Dark</span>
+        </div>
+      </div>
 
       <div class="row" data-item="home_url">
         <div class="row-info">
@@ -403,6 +471,16 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="themeModal">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-title">SELECT THEME</span>
+        <span class="modal-hint">j/k move · Enter select · Esc cancel</span>
+      </div>
+      <div class="modal-list" id="themeList"></div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="engineModal">
     <div class="modal">
       <div class="modal-head">
@@ -434,12 +512,18 @@
         { id: "perplexity", label: "Perplexity", url: "perplexity.ai/search?q=" },
       ];
 
+      const THEMES = [
+        { id: "dark", label: "Dark (Obsidian)", desc: "Deep obsidian surfaces with Vim emerald & cyan accents" },
+        { id: "light", label: "Light", desc: "Crisp light slate surfaces with high-contrast dark ink" },
+      ];
+
       const rows = Array.from(document.querySelectorAll(".row"));
       const banner = document.getElementById("banner");
       const configPathEl = document.getElementById("configPath");
       const statBm = document.getElementById("statBm");
       const statQm = document.getElementById("statQm");
       const statHist = document.getElementById("statHist");
+      const themePill = document.getElementById("themePill");
       const homeInput = document.getElementById("homeInput");
       const enginePill = document.getElementById("enginePill");
       const sidebarPill = document.getElementById("sidebarPill");
@@ -448,6 +532,8 @@
       const versionLabel = document.getElementById("versionLabel");
       const updateDesc = document.getElementById("updateDesc");
       const updatePill = document.getElementById("updatePill");
+      const themeModal = document.getElementById("themeModal");
+      const themeList = document.getElementById("themeList");
       const engineModal = document.getElementById("engineModal");
       const engineList = document.getElementById("engineList");
       const importModal = document.getElementById("importModal");
@@ -468,6 +554,7 @@
         config: {
           home_url: "https://duckduckgo.com",
           search_engine: "duckduckgo",
+          theme: "dark",
           sidebar_visible: true,
           block_autofocus: true,
           restore_session: true,
@@ -495,6 +582,9 @@
 
       function render() {
         rows.forEach((r, idx) => r.classList.toggle("selected", idx === state.cursor));
+        const th = THEMES.find((t) => t.id === state.config.theme) || THEMES[0];
+        themePill.textContent = th.label;
+        document.documentElement.dataset.theme = th.id;
         if (!state.editing) {
           homeInput.value = state.config.home_url || "https://duckduckgo.com";
         }
@@ -510,6 +600,54 @@
         sessionPill.textContent = state.config.restore_session ? "ON" : "OFF";
         sessionPill.className = state.config.restore_session ? "pill on" : "pill off";
       }
+
+      function renderThemeModal() {
+        themeList.innerHTML = "";
+        THEMES.forEach((t, idx) => {
+          const opt = document.createElement("div");
+          opt.className = idx === state.modalCursor ? "modal-opt selected" : "modal-opt";
+          const isCurrent = t.id === state.config.theme;
+          opt.innerHTML = `
+            <div class="modal-opt-left">
+              <span class="modal-opt-name">${t.label}</span>
+              <span class="modal-opt-url">${t.desc}</span>
+            </div>
+            <span class="modal-check">${isCurrent ? "● ACTIVE" : ""}</span>
+          `;
+          opt.addEventListener("click", () => {
+            state.modalCursor = idx;
+            confirmThemeModal();
+          });
+          themeList.appendChild(opt);
+        });
+      }
+
+      function openThemeModal() {
+        state.modalOpen = "theme";
+        const curIdx = THEMES.findIndex((t) => t.id === state.config.theme);
+        state.modalCursor = curIdx >= 0 ? curIdx : 0;
+        themeModal.classList.add("open");
+        renderThemeModal();
+      }
+
+      function closeThemeModal() {
+        state.modalOpen = null;
+        themeModal.classList.remove("open");
+      }
+
+      function confirmThemeModal() {
+        const picked = THEMES[state.modalCursor];
+        if (picked) {
+          state.config.theme = picked.id;
+          closeThemeModal();
+          render();
+          saveConfig();
+        }
+      }
+
+      themeModal.addEventListener("click", (e) => {
+        if (e.target === themeModal) closeThemeModal();
+      });
 
       function renderEngineModal() {
         engineList.innerHTML = "";
@@ -610,6 +748,10 @@
 
       function activateCurrent() {
         const item = rows[state.cursor].dataset.item;
+        if (item === "theme") {
+          openThemeModal();
+          return;
+        }
         if (item === "home_url") {
           state.editing = true;
           homeInput.focus();
@@ -705,6 +847,34 @@
 
       window.addEventListener("keydown", (e) => {
         if (state.editing) return;
+
+        if (state.modalOpen === "theme") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          switch (e.key) {
+            case "j":
+            case "ArrowDown":
+              state.modalCursor = (state.modalCursor + 1) % THEMES.length;
+              renderThemeModal();
+              break;
+            case "k":
+            case "ArrowUp":
+              state.modalCursor = (state.modalCursor - 1 + THEMES.length) % THEMES.length;
+              renderThemeModal();
+              break;
+            case "Enter":
+            case "l":
+            case " ":
+              confirmThemeModal();
+              break;
+            case "Escape":
+            case "q":
+            case "h":
+              closeThemeModal();
+              break;
+          }
+          return;
+        }
 
         if (state.modalOpen === "engine") {
           e.preventDefault();
@@ -886,6 +1056,10 @@
           }
         }
         if (notice) showBanner(notice, Boolean(isErr));
+      };
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
       };
 
       render();

@@ -288,6 +288,70 @@
       font-size: 11px;
       color: #6b7280;
     }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #eef2f6;
+      color: #1e293b;
+    }
+    html[data-theme="light"] .app.focused {
+      background: #e6ecf3;
+      border-right-color: #059669;
+    }
+    html[data-theme="light"] .header,
+    html[data-theme="light"] .footer {
+      border-color: #d6dde6;
+    }
+    html[data-theme="light"] .brand,
+    html[data-theme="light"] .count,
+    html[data-theme="light"] .footer {
+      color: #475569;
+    }
+    html[data-theme="light"] .app.focused .brand {
+      color: #059669;
+    }
+    html[data-theme="light"] .tab {
+      background: rgba(15, 23, 42, 0.025);
+      color: #334155;
+    }
+    html[data-theme="light"] .tab:hover {
+      background: rgba(15, 23, 42, 0.06);
+    }
+    html[data-theme="light"] .tab.active {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      color: #0f172a;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    html[data-theme="light"] .tab.pinned {
+      background: rgba(5, 150, 105, 0.08);
+      border-color: rgba(5, 150, 105, 0.28);
+    }
+    html[data-theme="light"] .app.focused .tab.cursor {
+      border-color: #059669;
+      background: rgba(5, 150, 105, 0.14);
+      color: #0f172a;
+    }
+    html[data-theme="light"] .favicon {
+      background: #e2e8f0;
+      color: #475569;
+    }
+    html[data-theme="light"] .filter-wrap {
+      background: #ffffff;
+      border-color: #cbd5e1;
+    }
+    html[data-theme="light"] .filter-input {
+      color: #0f172a;
+    }
+    html[data-theme="light"] .new-tab {
+      border-color: #cbd5e1;
+      color: #475569;
+    }
+    html[data-theme="light"] .new-tab:hover {
+      background: #ffffff;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .pin-sep {
+      background: #d6dde6;
+    }
   </style>
 </head>
 <body>
@@ -719,6 +783,10 @@
           state.cursor = state.active;
         }
         render();
+      };
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
       };
 
       ipcSend({ type: "ready" });

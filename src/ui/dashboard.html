@@ -215,6 +215,28 @@
       gap: 14px;
       flex-wrap: wrap;
     }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .topbar,
+    html[data-theme="light"] .footer { border-color: #e2e8f0; }
+    html[data-theme="light"] .topbar h1,
+    html[data-theme="light"] .footer kbd { color: #059669; }
+    html[data-theme="light"] .card,
+    html[data-theme="light"] .table-wrap,
+    html[data-theme="light"] .pill {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      color: #0f172a;
+    }
+    html[data-theme="light"] thead th { background: #eef2f6; color: #475569; border-color: #cbd5e1; }
+    html[data-theme="light"] tbody tr { border-color: #e2e8f0; }
+    html[data-theme="light"] .tab-title,
+    html[data-theme="light"] .card-value { color: #0f172a; }
+    html[data-theme="light"] .card-value.accent { color: #0284c7; }
+    html[data-theme="light"] .card-value.green { color: #059669; }
+    html[data-theme="light"] .card-value.amber { color: #b45309; }
   </style>
 </head>
 <body>
@@ -560,6 +582,10 @@
             break;
         }
       });
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+      };
 
       ipcSend({ type: "ready" });
       ipcSend({ type: "request_stats" });

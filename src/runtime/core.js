@@ -532,6 +532,13 @@
     }
   };
 
+  window.__SET_THEME__ = (theme) => {
+    state.theme = theme === "light" ? "light" : "dark";
+    if (hud && hud.rootEl) {
+      hud.rootEl.dataset.theme = state.theme;
+    }
+  };
+
   window.__VIM_BROWSER_PICKER__ = (kind, data) => {
     openLibraryPicker(kind, data);
   };

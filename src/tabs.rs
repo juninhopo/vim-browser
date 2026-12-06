@@ -93,6 +93,7 @@ pub struct Tab {
 
 pub struct TabManager {
     session_token: String,
+    theme: String,
     sidebar: WebView,
     sidebar_visible: bool,
     sidebar_focused: bool,
@@ -114,6 +115,7 @@ impl TabManager {
         window: &Window,
         proxy: &EventLoopProxy<UserEvent>,
         sidebar_visible: bool,
+        theme: &str,
     ) -> wry::Result<Self> {
         let session_token = generate_session_token();
 
@@ -172,6 +174,11 @@ impl TabManager {
 
         Ok(Self {
             session_token,
+            theme: if theme == "light" {
+                "light".to_string()
+            } else {
+                "dark".to_string()
+            },
             sidebar,
             sidebar_visible,
             sidebar_focused: false,
@@ -837,17 +844,44 @@ impl TabManager {
         self.broadcast_tabs();
     }
 
+    fn apply_theme_to_webview(&self, wv: &WebView) {
+        if let Ok(t_json) = serde_json::to_string(&self.theme) {
+            let script = format!("window.__SET_THEME__ && window.__SET_THEME__({t_json});");
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn set_theme(&mut self, window: &Window, theme: &str) {
+        self.theme = if theme == "light" {
+            "light".to_string()
+        } else {
+            "dark".to_string()
+        };
+        crate::style_macos_window_bg(window, self.theme == "light");
+        self.apply_theme_to_webview(&self.sidebar);
+        self.apply_theme_to_webview(&self.inspector);
+        for tab in &self.tabs {
+            self.apply_theme_to_webview(&tab.webview);
+        }
+    }
+
     pub fn handle_ready(&mut self, tab_id: usize) {
         if tab_id == SIDEBAR_TAB_ID {
+            self.apply_theme_to_webview(&self.sidebar);
             self.broadcast_tabs();
             return;
         }
         if tab_id == INSPECTOR_TAB_ID {
+            self.apply_theme_to_webview(&self.inspector);
             self.sync_inspector_focus();
             if self.inspector_open {
                 self.activate_agent_on_active_tab();
             }
             return;
+        }
+
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
+            self.apply_theme_to_webview(&tab.webview);
         }
 
         let mut should_open_cmd = false;
