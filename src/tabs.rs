@@ -8,9 +8,11 @@ use wry::{
 };
 
 use crate::{
-    DASHBOARD_HTML, HOME_URL, INSPECTOR_HTML, INSPECTOR_JS, RUNTIME_JS, SIDEBAR_HTML, UserEvent,
+    DASHBOARD_HTML, INSPECTOR_HTML, INSPECTOR_JS, RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML,
+    UserEvent,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
+    storage::Store,
 };
 
 pub const SIDEBAR_TAB_ID: usize = 0;
@@ -33,6 +35,7 @@ pub struct Tab {
     pub url: String,
     pub open_cmd_on_load: bool,
     pub is_dashboard: bool,
+    pub is_settings: bool,
 }
 
 pub struct TabManager {
@@ -54,7 +57,11 @@ pub struct TabManager {
 }
 
 impl TabManager {
-    pub fn new(window: &Window, proxy: &EventLoopProxy<UserEvent>) -> wry::Result<Self> {
+    pub fn new(
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        sidebar_visible: bool,
+    ) -> wry::Result<Self> {
         let session_token = generate_session_token();
 
         let sidebar_token = session_token.clone();
@@ -65,6 +72,7 @@ impl TabManager {
         let sidebar = WebViewBuilder::new()
             .with_html(sidebar_html)
             .with_bounds(sidebar_bounds)
+            .with_visible(sidebar_visible)
             .with_ipc_handler(move |req| {
                 let body = req.body();
                 match parse_ipc(body, &sidebar_token) {
@@ -111,7 +119,7 @@ impl TabManager {
         Ok(Self {
             session_token,
             sidebar,
-            sidebar_visible: true,
+            sidebar_visible,
             sidebar_focused: false,
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
             inspector,
@@ -237,6 +245,7 @@ impl TabManager {
             url: target,
             open_cmd_on_load,
             is_dashboard: false,
+            is_settings: false,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -330,7 +339,7 @@ impl TabManager {
         let was_active = index == self.active;
         let removed = self.tabs.remove(index);
         let _ = removed.webview.set_visible(false);
-        if !removed.is_dashboard && !removed.url.is_empty() {
+        if !removed.is_dashboard && !removed.is_settings && !removed.url.is_empty() {
             self.closed_urls.push(removed.url);
             if self.closed_urls.len() > 30 {
                 self.closed_urls.remove(0);
@@ -652,6 +661,19 @@ impl TabManager {
         }
     }
 
+    pub fn push_library_to_active(&self, kind: &str, data: &crate::storage::StoreData) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let (Ok(k_json), Ok(d_json)) = (serde_json::to_string(kind), serde_json::to_string(data))
+        {
+            let script = format!(
+                "window.__VIM_BROWSER_PICKER__ && window.__VIM_BROWSER_PICKER__({k_json}, {d_json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
     pub fn snapshot(&self) -> TabsSnapshot {
         TabsSnapshot {
             active: self.active,
@@ -750,6 +772,7 @@ impl TabManager {
             url: "vim-browser://monitor".to_string(),
             open_cmd_on_load: false,
             is_dashboard: true,
+            is_settings: false,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -871,7 +894,91 @@ impl TabManager {
         }
     }
 
-    pub fn home_url() -> &'static str {
-        HOME_URL
+    pub fn open_settings_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) -> wry::Result<()> {
+        if let Some(existing_idx) = self.tabs.iter().position(|t| t.is_settings) {
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            self.switch_to(window, existing_idx);
+            if let Some(tab) = self.tabs.get(existing_idx) {
+                let _ = tab.webview.focus();
+            }
+            return Ok(());
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let bounds = self.page_rect(window);
+        let tab_proxy = proxy.clone();
+        let settings_token = self.session_token.clone();
+        let settings_html = SETTINGS_HTML.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
+
+        let webview = WebViewBuilder::new()
+            .with_html(settings_html)
+            .with_bounds(bounds)
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                match parse_ipc(body, &settings_token) {
+                    Ok(msg) => {
+                        let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
+                    }
+                    Err(err) => {
+                        eprintln!("rejected settings ipc message: {err}");
+                    }
+                }
+            })
+            .build_as_child(window)?;
+
+        if let Some(prev) = self.tabs.get(self.active) {
+            let _ = prev.webview.set_visible(false);
+        }
+
+        self.tabs.push(Tab {
+            id,
+            webview,
+            title: "Settings".to_string(),
+            url: "vim-browser://settings".to_string(),
+            open_cmd_on_load: false,
+            is_dashboard: false,
+            is_settings: true,
+        });
+        self.active = self.tabs.len() - 1;
+        self.sidebar_focused = false;
+        self.inspector_focused = false;
+
+        if let Some(tab) = self.tabs.get(self.active) {
+            let _ = tab.webview.set_visible(true);
+            let _ = tab.webview.focus();
+        }
+
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        Ok(())
+    }
+
+    pub fn push_settings_if_open(&self, store: &Store, notice: Option<&str>, is_err: bool) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_settings) else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "config": store.data.config,
+            "path": store.path_display(),
+            "bookmarks_count": store.data.bookmarks.len(),
+            "quickmarks_count": store.data.quickmarks.len(),
+            "history_count": store.data.history.len(),
+        });
+        if let (Ok(p_json), Ok(n_json)) = (
+            serde_json::to_string(&payload),
+            serde_json::to_string(&notice),
+        ) {
+            let script = format!(
+                "window.__SETTINGS_UPDATE__ && window.__SETTINGS_UPDATE__({p_json}, {n_json}, {is_err});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
     }
 }

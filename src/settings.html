@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Settings — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #090c12;
+      color: #e5e7eb;
+      overflow-y: auto;
+    }
+    .page {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 28px 28px 40px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .topbar {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      border-bottom: 1px solid #1b2333;
+      padding-bottom: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: #34d399;
+      letter-spacing: 0.05em;
+    }
+    .topbar-sub {
+      font-size: 11px;
+      color: #64748b;
+    }
+    .status-banner {
+      display: none;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+      font-size: 12px;
+    }
+    .status-banner.err {
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #f87171;
+    }
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #38bdf8;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 14px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: border-color 90ms ease, background 90ms ease;
+    }
+    .row:hover {
+      background: #131926;
+    }
+    .row.selected {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .row-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .row-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f3f4f6;
+    }
+    .row-desc {
+      font-size: 11px;
+      color: #64748b;
+    }
+    .control {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #182233;
+      color: #38bdf8;
+      border: 1px solid #26354d;
+    }
+    .pill.on {
+      background: #064e3b;
+      color: #34d399;
+      border-color: #10b981;
+    }
+    .pill.off {
+      background: #1f2937;
+      color: #9ca3af;
+      border-color: #374151;
+    }
+    .pill.action {
+      background: #059669;
+      color: #ecfdf5;
+      border-color: #10b981;
+    }
+    .pill.danger {
+      background: rgba(248, 113, 113, 0.14);
+      color: #f87171;
+      border-color: rgba(248, 113, 113, 0.4);
+    }
+    .text-input {
+      background: #090c12;
+      border: 1px solid #2b384e;
+      border-radius: 5px;
+      color: #f9fafb;
+      font: inherit;
+      font-size: 12px;
+      padding: 5px 9px;
+      width: 240px;
+      outline: none;
+    }
+    .text-input:focus {
+      border-color: #34d399;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .stat-card {
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .stat-label {
+      font-size: 10px;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .stat-val {
+      font-size: 18px;
+      font-weight: 700;
+      color: #34d399;
+      margin-top: 3px;
+    }
+    .footer {
+      margin-top: 6px;
+      padding-top: 12px;
+      border-top: 1px solid #1b2333;
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #64748b;
+    }
+    .footer kbd {
+      color: #34d399;
+      font-weight: 700;
+      font-family: inherit;
+    }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 12, 18, 0.72);
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal {
+      width: min(440px, 90vw);
+      background: #0d111a;
+      border: 1px solid #26354d;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 20px 52px rgba(0, 0, 0, 0.75);
+    }
+    .modal-head {
+      padding: 11px 14px;
+      background: #101521;
+      border-bottom: 1px solid #1e2738;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #34d399;
+      letter-spacing: 0.05em;
+    }
+    .modal-hint {
+      font-size: 10px;
+      color: #64748b;
+    }
+    .modal-list {
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .modal-opt {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .modal-opt:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .modal-opt.selected {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: #34d399;
+    }
+    .modal-opt-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .modal-opt-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f3f4f6;
+    }
+    .modal-opt-url {
+      font-size: 10px;
+      color: #64748b;
+    }
+    .modal-check {
+      font-size: 11px;
+      font-weight: 700;
+      color: #34d399;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <h1>VIM-BROWSER — SETTINGS</h1>
+      <span class="topbar-sub" id="configPath">~/.config/vim-browser/data.json</span>
+    </div>
+
+    <div class="status-banner" id="banner"></div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Bookmarks</div>
+        <div class="stat-val" id="statBm">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Quickmarks</div>
+        <div class="stat-val" id="statQm">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">History Entries</div>
+        <div class="stat-val" id="statHist">0</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">General</div>
+
+      <div class="row" data-item="home_url">
+        <div class="row-info">
+          <div class="row-label">Homepage URL</div>
+          <div class="row-desc">Opened on startup and when pressing t (new tab)</div>
+        </div>
+        <div class="control">
+          <input class="text-input" id="homeInput" type="text" spellcheck="false" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="row" data-item="search_engine">
+        <div class="row-info">
+          <div class="row-label">Default Search Engine</div>
+          <div class="row-desc">Used when typing a query in :open &lt;query&gt; (Enter to choose)</div>
+        </div>
+        <div class="control">
+          <span class="pill" id="enginePill">DuckDuckGo</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="sidebar_visible">
+        <div class="row-info">
+          <div class="row-label">Show Left Sidebar on Startup</div>
+          <div class="row-desc">Toggle vertical Vim tab sidebar default visibility</div>
+        </div>
+        <div class="control">
+          <span class="pill on" id="sidebarPill">ON</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="block_autofocus">
+        <div class="row-info">
+          <div class="row-label">Block Page Autofocus</div>
+          <div class="row-desc">Keep pages in NORMAL mode on load until you press gi, f, or click</div>
+        </div>
+        <div class="control">
+          <span class="pill on" id="autofocusPill">ON</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Data &amp; Import</div>
+
+      <div class="row" data-item="import_chrome">
+        <div class="row-info">
+          <div class="row-label">Import Data from Google Chrome</div>
+          <div class="row-desc">Choose what to import: bookmarks, browsing history (Enter to choose)</div>
+        </div>
+        <div class="control">
+          <span class="pill action">Import...</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="open_monitor">
+        <div class="row-info">
+          <div class="row-label">Open System Monitor</div>
+          <div class="row-desc">Inspect live RAM &amp; CPU per tab and process (gm / :stats)</div>
+        </div>
+        <div class="control">
+          <span class="pill">Open</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="clear_history">
+        <div class="row-info">
+          <div class="row-label">Clear Browsing History</div>
+          <div class="row-desc">Removes all saved history entries (bookmarks &amp; quickmarks stay intact)</div>
+        </div>
+        <div class="control">
+          <span class="pill danger">Clear History</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span><kbd>j/k</kbd> move · <kbd>Enter</kbd> edit / toggle / run · <kbd>Ctrl+h</kbd> sidebar · <kbd>q</kbd> close</span>
+      <span>vim-browser://settings</span>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="engineModal">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-title">SELECT SEARCH ENGINE</span>
+        <span class="modal-hint">j/k move · Enter select · Esc cancel</span>
+      </div>
+      <div class="modal-list" id="engineList"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="importModal">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-title">IMPORT FROM GOOGLE CHROME</span>
+        <span class="modal-hint">j/k move · Space toggle · Enter import</span>
+      </div>
+      <div class="modal-list" id="importList"></div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+      const ENGINES = [
+        { id: "duckduckgo", label: "DuckDuckGo", url: "duckduckgo.com/?q=" },
+        { id: "google", label: "Google", url: "google.com/search?q=" },
+        { id: "brave", label: "Brave Search", url: "search.brave.com/search?q=" },
+        { id: "kagi", label: "Kagi", url: "kagi.com/search?q=" },
+        { id: "perplexity", label: "Perplexity", url: "perplexity.ai/search?q=" },
+      ];
+
+      const rows = Array.from(document.querySelectorAll(".row"));
+      const banner = document.getElementById("banner");
+      const configPathEl = document.getElementById("configPath");
+      const statBm = document.getElementById("statBm");
+      const statQm = document.getElementById("statQm");
+      const statHist = document.getElementById("statHist");
+      const homeInput = document.getElementById("homeInput");
+      const enginePill = document.getElementById("enginePill");
+      const sidebarPill = document.getElementById("sidebarPill");
+      const autofocusPill = document.getElementById("autofocusPill");
+      const engineModal = document.getElementById("engineModal");
+      const engineList = document.getElementById("engineList");
+      const importModal = document.getElementById("importModal");
+      const importList = document.getElementById("importList");
+
+      const IMPORT_OPTIONS = [
+        { id: "bookmarks", label: "Bookmarks & Folders", desc: "All saved Chrome bookmarks (deduplicated)", checked: true },
+        { id: "history", label: "Browsing History", desc: "Last 500 visited URLs from Chrome", checked: true },
+        { id: "run", label: "Run Import Now", desc: "Import selected items into vim-browser", isAction: true },
+      ];
+
+      const state = {
+        cursor: 0,
+        editing: false,
+        modalOpen: null, // null | "engine" | "import"
+        modalCursor: 0,
+        config: {
+          home_url: "https://duckduckgo.com",
+          search_engine: "duckduckgo",
+          sidebar_visible: true,
+          block_autofocus: true,
+        },
+      };
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
+          }
+        } catch (_) {}
+      }
+
+      function showBanner(msg, isErr = false) {
+        banner.textContent = msg;
+        banner.classList.toggle("err", Boolean(isErr));
+        banner.style.display = "block";
+      }
+
+      function saveConfig() {
+        ipcSend({ type: "update_config", config: state.config });
+        showBanner("Settings saved to ~/.config/vim-browser/data.json");
+      }
+
+      function render() {
+        rows.forEach((r, idx) => r.classList.toggle("selected", idx === state.cursor));
+        if (!state.editing) {
+          homeInput.value = state.config.home_url || "https://duckduckgo.com";
+        }
+        const eng = ENGINES.find((e) => e.id === state.config.search_engine) || ENGINES[0];
+        enginePill.textContent = eng.label;
+
+        sidebarPill.textContent = state.config.sidebar_visible ? "ON" : "OFF";
+        sidebarPill.className = state.config.sidebar_visible ? "pill on" : "pill off";
+
+        autofocusPill.textContent = state.config.block_autofocus ? "ON" : "OFF";
+        autofocusPill.className = state.config.block_autofocus ? "pill on" : "pill off";
+      }
+
+      function renderEngineModal() {
+        engineList.innerHTML = "";
+        ENGINES.forEach((eng, idx) => {
+          const opt = document.createElement("div");
+          opt.className = idx === state.modalCursor ? "modal-opt selected" : "modal-opt";
+          const isCurrent = eng.id === state.config.search_engine;
+          opt.innerHTML = `
+            <div class="modal-opt-left">
+              <span class="modal-opt-name">${eng.label}</span>
+              <span class="modal-opt-url">${eng.url}</span>
+            </div>
+            <span class="modal-check">${isCurrent ? "● ACTIVE" : ""}</span>
+          `;
+          opt.addEventListener("click", () => {
+            state.modalCursor = idx;
+            confirmEngineModal();
+          });
+          engineList.appendChild(opt);
+        });
+      }
+
+      function openEngineModal() {
+        state.modalOpen = "engine";
+        const curIdx = ENGINES.findIndex((e) => e.id === state.config.search_engine);
+        state.modalCursor = curIdx >= 0 ? curIdx : 0;
+        engineModal.classList.add("open");
+        renderEngineModal();
+      }
+
+      function closeEngineModal() {
+        state.modalOpen = null;
+        engineModal.classList.remove("open");
+      }
+
+      function confirmEngineModal() {
+        const picked = ENGINES[state.modalCursor];
+        if (picked) {
+          state.config.search_engine = picked.id;
+          closeEngineModal();
+          render();
+          saveConfig();
+        }
+      }
+
+      function renderImportModal() {
+        importList.innerHTML = "";
+        IMPORT_OPTIONS.forEach((opt, idx) => {
+          const el = document.createElement("div");
+          el.className = idx === state.modalCursor ? "modal-opt selected" : "modal-opt";
+          const rightHtml = opt.isAction
+            ? `<span class="pill action">Run (Enter)</span>`
+            : `<span class="modal-check">${opt.checked ? "[x]" : "[ ]"}</span>`;
+          el.innerHTML = `
+            <div class="modal-opt-left">
+              <span class="modal-opt-name">${opt.label}</span>
+              <span class="modal-opt-url">${opt.desc}</span>
+            </div>
+            ${rightHtml}
+          `;
+          el.addEventListener("click", () => {
+            state.modalCursor = idx;
+            if (opt.isAction) runChromeImport();
+            else {
+              opt.checked = !opt.checked;
+              renderImportModal();
+            }
+          });
+          importList.appendChild(el);
+        });
+      }
+
+      function openImportModal() {
+        state.modalOpen = "import";
+        state.modalCursor = 0;
+        importModal.classList.add("open");
+        renderImportModal();
+      }
+
+      function closeImportModal() {
+        state.modalOpen = null;
+        importModal.classList.remove("open");
+      }
+
+      function runChromeImport() {
+        const bookmarks = IMPORT_OPTIONS[0].checked;
+        const history = IMPORT_OPTIONS[1].checked;
+        closeImportModal();
+        ipcSend({ type: "import_chrome", bookmarks, history });
+      }
+
+      engineModal.addEventListener("click", (e) => {
+        if (e.target === engineModal) closeEngineModal();
+      });
+      importModal.addEventListener("click", (e) => {
+        if (e.target === importModal) closeImportModal();
+      });
+
+      function activateCurrent() {
+        const item = rows[state.cursor].dataset.item;
+        if (item === "home_url") {
+          state.editing = true;
+          homeInput.focus();
+          homeInput.select();
+          return;
+        }
+        if (item === "search_engine") {
+          openEngineModal();
+          return;
+        }
+        if (item === "sidebar_visible") {
+          state.config.sidebar_visible = !state.config.sidebar_visible;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "block_autofocus") {
+          state.config.block_autofocus = !state.config.block_autofocus;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "import_chrome") {
+          openImportModal();
+          return;
+        }
+        if (item === "open_monitor") {
+          ipcSend({ type: "open_dashboard" });
+          return;
+        }
+        if (item === "clear_history") {
+          ipcSend({ type: "clear_history" });
+        }
+      }
+
+      rows.forEach((row, idx) => {
+        row.addEventListener("click", (e) => {
+          state.cursor = idx;
+          render();
+          if (e.target === homeInput) {
+            state.editing = true;
+            return;
+          }
+          activateCurrent();
+        });
+      });
+
+      homeInput.addEventListener("keydown", (e) => {
+        e.stopImmediatePropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          state.editing = false;
+          homeInput.blur();
+          render();
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          state.editing = false;
+          state.config.home_url = homeInput.value.trim() || "https://duckduckgo.com";
+          homeInput.blur();
+          render();
+          saveConfig();
+        }
+      });
+
+      homeInput.addEventListener("blur", () => {
+        if (!state.editing) return;
+        state.editing = false;
+        const next = homeInput.value.trim();
+        if (next && next !== state.config.home_url) {
+          state.config.home_url = next;
+          saveConfig();
+        }
+        render();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (state.editing) return;
+
+        if (state.modalOpen === "engine") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          switch (e.key) {
+            case "j":
+            case "ArrowDown":
+              state.modalCursor = (state.modalCursor + 1) % ENGINES.length;
+              renderEngineModal();
+              break;
+            case "k":
+            case "ArrowUp":
+              state.modalCursor = (state.modalCursor - 1 + ENGINES.length) % ENGINES.length;
+              renderEngineModal();
+              break;
+            case "g":
+              state.modalCursor = 0;
+              renderEngineModal();
+              break;
+            case "G":
+              state.modalCursor = ENGINES.length - 1;
+              renderEngineModal();
+              break;
+            case "Enter":
+            case "l":
+            case " ":
+              confirmEngineModal();
+              break;
+            case "Escape":
+            case "q":
+            case "h":
+              closeEngineModal();
+              break;
+          }
+          return;
+        }
+
+        if (state.modalOpen === "import") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          const curOpt = IMPORT_OPTIONS[state.modalCursor];
+          switch (e.key) {
+            case "j":
+            case "ArrowDown":
+              state.modalCursor = (state.modalCursor + 1) % IMPORT_OPTIONS.length;
+              renderImportModal();
+              break;
+            case "k":
+            case "ArrowUp":
+              state.modalCursor =
+                (state.modalCursor - 1 + IMPORT_OPTIONS.length) % IMPORT_OPTIONS.length;
+              renderImportModal();
+              break;
+            case " ":
+            case "x":
+              if (curOpt && !curOpt.isAction) {
+                curOpt.checked = !curOpt.checked;
+                renderImportModal();
+              } else if (curOpt && curOpt.isAction) {
+                runChromeImport();
+              }
+              break;
+            case "Enter":
+            case "l":
+              if (curOpt && curOpt.isAction) {
+                runChromeImport();
+              } else if (curOpt) {
+                curOpt.checked = !curOpt.checked;
+                renderImportModal();
+              }
+              break;
+            case "Escape":
+            case "q":
+            case "h":
+              closeImportModal();
+              break;
+          }
+          return;
+        }
+
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            ipcSend({ type: "focus_sidebar" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "w") {
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            return;
+          }
+          if (e.key === "t" && !e.shiftKey) {
+            e.preventDefault();
+            ipcSend({ type: "new_tab", url: null, open_cmd: false });
+            return;
+          }
+          if (/^[1-9]$/.test(e.key)) {
+            e.preventDefault();
+            ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
+            return;
+          }
+          return;
+        }
+
+        if (e.altKey) return;
+
+        switch (e.key) {
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            state.cursor = (state.cursor + 1) % rows.length;
+            render();
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            state.cursor = (state.cursor - 1 + rows.length) % rows.length;
+            render();
+            break;
+          case "Enter":
+          case "l":
+          case " ":
+            e.preventDefault();
+            activateCurrent();
+            break;
+          case "q":
+          case "Escape":
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            break;
+          case "J":
+            e.preventDefault();
+            ipcSend({ type: "prev_tab" });
+            break;
+          case "K":
+            e.preventDefault();
+            ipcSend({ type: "next_tab" });
+            break;
+        }
+      });
+
+      window.__SETTINGS_UPDATE__ = (payload, notice, isErr) => {
+        if (payload) {
+          if (payload.config) state.config = payload.config;
+          if (payload.path) configPathEl.textContent = payload.path;
+          statBm.textContent = String(payload.bookmarks_count ?? 0);
+          statQm.textContent = String(payload.quickmarks_count ?? 0);
+          statHist.textContent = String(payload.history_count ?? 0);
+        }
+        if (notice) showBanner(notice, Boolean(isErr));
+        render();
+      };
+
+      render();
+      ipcSend({ type: "ready" });
+      ipcSend({ type: "request_settings" });
+    })();
+  </script>
+</body>
+</html>

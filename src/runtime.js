@@ -61,6 +61,7 @@
     FIND: "FIND",
     VISUAL: "VISUAL",
     INSPECT: "INSPECT",
+    PICKER: "PICKER",
   };
 
   const HINT_ALPHABET = "sadfjklewcmpgh";
@@ -96,6 +97,7 @@
     },
     inspectPickCb: null,
     allowInsert: false,
+    picker: null, // { kind: "bookmarks"|"history", items: [...], filtered: [...], cursor: 0 }
   };
 
   const IPC_TOKEN = "__VIM_IPC_TOKEN__";
@@ -484,6 +486,206 @@
   window.__VIM_BROWSER_OPEN_CMD__ = (prefill) => {
     openCommandBar(typeof prefill === "string" ? prefill : "open ");
   };
+
+  window.__VIM_BROWSER_PICKER__ = (kind, data) => {
+    openLibraryPicker(kind, data);
+  };
+
+  // -------------------- BOOKMARKS, QUICKMARKS & HISTORY PICKER (PHASE 5) --------------------
+
+  function openLibraryPicker(kind, data) {
+    if (!hud) mountHud();
+    toggleHelp(false);
+    cancelHints(false);
+
+    const items = [];
+    if (kind === "bookmarks") {
+      const qms = (data && data.quickmarks) || {};
+      for (const key of Object.keys(qms)) {
+        const q = qms[key];
+        items.push({
+          kind: "quickmark",
+          key,
+          title: q.title || q.url,
+          url: q.url,
+          badge: `'${key}`,
+        });
+      }
+      for (const bm of (data && data.bookmarks) || []) {
+        items.push({
+          kind: "bookmark",
+          title: bm.title || bm.url,
+          url: bm.url,
+          folder: bm.folder || "",
+          badge: bm.folder || "BM",
+        });
+      }
+    } else {
+      for (const h of (data && data.history) || []) {
+        items.push({
+          kind: "history",
+          title: h.title || h.url,
+          url: h.url,
+          visits: h.visits || 1,
+          badge: `${h.visits || 1}×`,
+        });
+      }
+    }
+
+    const prevQuery = state.picker && state.picker.kind === kind ? hud.pickerInput.value : "";
+    const prevCursor = state.picker && state.picker.kind === kind ? state.picker.cursor : 0;
+
+    state.picker = {
+      kind,
+      items,
+      filtered: items,
+      cursor: prevCursor,
+    };
+
+    hud.pickerTitle.textContent =
+      kind === "bookmarks" ? "BOOKMARKS & QUICKMARKS" : "BROWSING HISTORY";
+    hud.pickerInput.placeholder =
+      kind === "bookmarks"
+        ? "Fuzzy search bookmarks or quickmarks..."
+        : "Fuzzy search browsing history...";
+    hud.pickerInput.value = prevQuery;
+    hud.pickerWrap.style.display = "flex";
+    setMode(MODES.PICKER);
+
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
+
+    filterPicker(prevQuery);
+    hud.pickerInput.focus();
+  }
+
+  function closeLibraryPicker() {
+    if (!hud) return;
+    hud.pickerWrap.style.display = "none";
+    hud.pickerInput.value = "";
+    hud.pickerInput.blur();
+    state.picker = null;
+    setMode(MODES.NORMAL);
+  }
+
+  function fuzzyScore(haystack, query) {
+    if (!query) return 1;
+    const h = haystack.toLowerCase();
+    const q = query.toLowerCase();
+    const idx = h.indexOf(q);
+    if (idx !== -1) return 1000 - idx;
+    let hi = 0;
+    let score = 0;
+    for (let qi = 0; qi < q.length; qi++) {
+      const ch = q[qi];
+      const found = h.indexOf(ch, hi);
+      if (found === -1) return -1;
+      score += found === hi ? 12 : 4;
+      hi = found + 1;
+    }
+    return score;
+  }
+
+  function filterPicker(query) {
+    if (!state.picker) return;
+    const q = (query || "").trim();
+    const scored = [];
+    for (const item of state.picker.items) {
+      const hay = `${item.badge || ""} ${item.title || ""} ${item.url || ""}`;
+      const score = fuzzyScore(hay, q);
+      if (score >= 0) scored.push({ item, score });
+    }
+    if (q) scored.sort((a, b) => b.score - a.score);
+    state.picker.filtered = scored.map((s) => s.item);
+    if (state.picker.cursor >= state.picker.filtered.length) {
+      state.picker.cursor = Math.max(0, state.picker.filtered.length - 1);
+    }
+    renderPicker();
+  }
+
+  function openPickedItem(newTab) {
+    if (!state.picker) return;
+    const item = state.picker.filtered[state.picker.cursor];
+    if (!item) return;
+    closeLibraryPicker();
+    if (newTab) {
+      ipcSend({ type: "new_tab", url: item.url, open_cmd: false });
+    } else {
+      ipcSend({ type: "navigate", url: item.url });
+    }
+  }
+
+  function deletePickedItem() {
+    if (!state.picker) return;
+    const item = state.picker.filtered[state.picker.cursor];
+    if (!item) return;
+    if (item.kind === "quickmark") {
+      ipcSend({ type: "remove_quickmark", key: item.key });
+    } else if (item.kind === "bookmark") {
+      ipcSend({ type: "remove_bookmark", url: item.url });
+    } else if (item.kind === "history") {
+      ipcSend({ type: "remove_history", url: item.url });
+    }
+  }
+
+  function renderPicker() {
+    if (!hud || !state.picker) return;
+    const list = state.picker.filtered;
+    hud.pickerCount.textContent = `${list.length} items`;
+    hud.pickerList.innerHTML = "";
+
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "picker-empty";
+      empty.textContent =
+        state.picker.kind === "bookmarks"
+          ? "No bookmarks yet. Press B to bookmark this page, m<key> for quickmark, or :import-chrome."
+          : "No matching history entries.";
+      hud.pickerList.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    list.slice(0, 120).forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = idx === state.picker.cursor ? "picker-row selected" : "picker-row";
+
+      const badge = document.createElement("span");
+      badge.className =
+        item.kind === "quickmark"
+          ? "picker-badge picker-badge-qm"
+          : item.kind === "history"
+            ? "picker-badge picker-badge-hist"
+            : "picker-badge";
+      badge.textContent = item.badge || "";
+
+      const meta = document.createElement("div");
+      meta.className = "picker-meta";
+      const title = document.createElement("div");
+      title.className = "picker-title";
+      title.textContent = item.title;
+      const url = document.createElement("div");
+      url.className = "picker-url";
+      url.textContent = item.url;
+      meta.appendChild(title);
+      meta.appendChild(url);
+
+      row.appendChild(badge);
+      row.appendChild(meta);
+      row.addEventListener("click", (ev) => {
+        state.picker.cursor = idx;
+        openPickedItem(ev.metaKey || ev.shiftKey);
+      });
+      frag.appendChild(row);
+    });
+    hud.pickerList.appendChild(frag);
+    const active = hud.pickerList.children[state.picker.cursor];
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }
 
   function yankUrl() {
     const url = window.location.href;
@@ -1413,6 +1615,31 @@
       case "pick":
         ipcSend({ type: "start_element_picker" });
         break;
+      case "bm":
+      case "bookmark":
+        ipcSend({
+          type: "add_bookmark",
+          url: window.location.href,
+          title: document.title || window.location.href,
+          folder: arg,
+        });
+        break;
+      case "bookmarks":
+        ipcSend({ type: "request_library", kind: "bookmarks" });
+        break;
+      case "history":
+      case "hist":
+        ipcSend({ type: "request_library", kind: "history" });
+        break;
+      case "import-chrome":
+      case "import_chrome":
+        ipcSend({ type: "import_chrome_bookmarks" });
+        break;
+      case "settings":
+      case "config":
+      case "prefs":
+        ipcSend({ type: "open_settings" });
+        break;
       case "r":
       case "reload":
         ipcSend({ type: "reload" });
@@ -1546,20 +1773,52 @@
 
     // Multi-key sequences.
     if (state.keyBuffer) {
-      const seq = state.keyBuffer + key;
+      const prefix = state.keyBuffer;
+      const seq = prefix + key;
       const explicitCount = state.countBuffer ? parseInt(state.countBuffer, 10) : null;
       e.preventDefault();
       e.stopImmediatePropagation();
       resetBuffers();
 
+      if (prefix === "m") {
+        if (/^[a-zA-Z0-9]$/.test(key)) {
+          ipcSend({
+            type: "set_quickmark",
+            key: key.toLowerCase(),
+            url: window.location.href,
+            title: document.title || window.location.href,
+          });
+        } else {
+          showToast("Quickmark key must be a-z or 0-9", 1800, true);
+        }
+        return;
+      }
+
+      if (prefix === "'" || prefix === '"') {
+        if (/^[a-zA-Z0-9]$/.test(key)) {
+          ipcSend({
+            type: "jump_quickmark",
+            key: key.toLowerCase(),
+            new_tab: prefix === '"',
+          });
+        } else {
+          showToast("Quickmark key must be a-z or 0-9", 1800, true);
+        }
+        return;
+      }
+
       if (seq === "gg") {
         scrollToEdge("top");
       } else if (seq === "gi") {
         focusFirstInput();
+      } else if (seq === "gh") {
+        ipcSend({ type: "request_library", kind: "history" });
       } else if (seq === "gI") {
         startHints("open_image");
       } else if (seq === "gm") {
         ipcSend({ type: "open_dashboard" });
+      } else if (seq === "g,") {
+        ipcSend({ type: "open_settings" });
       } else if (seq === "gD") {
         if (state.inspectorOpen) ipcSend({ type: "close_inspector" });
         else ipcSend({ type: "open_inspector", tab: null, focus: true });
@@ -1587,7 +1846,7 @@
       return;
     }
 
-    if (key === "g" || key === "y") {
+    if (key === "g" || key === "y" || key === "m" || key === "'" || key === '"') {
       e.preventDefault();
       e.stopImmediatePropagation();
       state.keyBuffer = key;
@@ -1617,6 +1876,23 @@
         e.stopImmediatePropagation();
         resetBuffers();
         startHints("open_image");
+        break;
+      case "b":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({ type: "request_library", kind: "bookmarks" });
+        break;
+      case "B":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        ipcSend({
+          type: "add_bookmark",
+          url: window.location.href,
+          title: document.title || window.location.href,
+          folder: "",
+        });
         break;
       case "t":
         e.preventDefault();
@@ -1835,6 +2111,12 @@
 
     // Global macOS shortcuts that work in every mode.
     if (e.metaKey && !e.altKey && !e.ctrlKey) {
+      if (e.key === ",") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "open_settings" });
+        return;
+      }
       if (e.key === "[" || e.key === "ArrowLeft") {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1877,6 +2159,10 @@
         ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
         return;
       }
+    }
+
+    if (state.mode === MODES.PICKER) {
+      return;
     }
 
     if (state.helpOpen && hud && document.activeElement === hud.host) {
@@ -2141,6 +2427,150 @@
         .mode[data-mode="FIND"] { background: #0e7490; color: #ecfeff; }
         .mode[data-mode="VISUAL"] { background: #be185d; color: #fdf2f8; }
         .mode[data-mode="INSPECT"] { background: #14b8a6; color: #042f2e; }
+        .mode[data-mode="PICKER"] { background: #0284c7; color: #f0f9ff; }
+        .picker-wrap {
+          display: none;
+          pointer-events: auto;
+          position: fixed;
+          inset: 0;
+          background: rgba(9, 12, 18, 0.62);
+          align-items: flex-start;
+          justify-content: center;
+          padding-top: 10vh;
+        }
+        .picker-box {
+          width: min(680px, 88vw);
+          max-height: 70vh;
+          background: #0d111a;
+          border: 1px solid #26354d;
+          border-radius: 10px;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72);
+        }
+        .picker-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 14px;
+          background: #101521;
+          border-bottom: 1px solid #1e2738;
+        }
+        .picker-title-head {
+          font-size: 11px;
+          font-weight: 700;
+          color: #34d399;
+          letter-spacing: 0.05em;
+        }
+        .picker-count {
+          font-size: 11px;
+          color: #64748b;
+        }
+        .picker-input-wrap {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 14px;
+          background: #090c12;
+          border-bottom: 1px solid #1e2738;
+        }
+        .picker-prefix {
+          color: #38bdf8;
+          font-weight: 700;
+        }
+        .picker-input {
+          flex: 1;
+          background: transparent;
+          border: none;
+          outline: none;
+          color: #f9fafb;
+          font: inherit;
+          font-size: 13px;
+        }
+        .picker-list {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 6px;
+        }
+        .picker-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 7px 10px;
+          border-radius: 6px;
+          cursor: pointer;
+          border: 1px solid transparent;
+        }
+        .picker-row:hover {
+          background: rgba(255, 255, 255, 0.04);
+        }
+        .picker-row.selected {
+          background: rgba(16, 185, 129, 0.16);
+          border-color: rgba(52, 211, 153, 0.55);
+        }
+        .picker-badge {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 2px 6px;
+          border-radius: 4px;
+          background: #182233;
+          color: #93c5fd;
+          max-width: 110px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .picker-badge-qm {
+          background: #064e3b;
+          color: #34d399;
+        }
+        .picker-badge-hist {
+          background: #16222c;
+          color: #38bdf8;
+        }
+        .picker-meta {
+          flex: 1;
+          min-width: 0;
+        }
+        .picker-title {
+          font-size: 12px;
+          color: #f3f4f6;
+          font-weight: 500;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .picker-url {
+          font-size: 10px;
+          color: #64748b;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          margin-top: 1px;
+        }
+        .picker-empty {
+          padding: 20px 14px;
+          text-align: center;
+          color: #64748b;
+          font-size: 12px;
+        }
+        .picker-foot {
+          display: flex;
+          justify-content: space-between;
+          padding: 7px 14px;
+          background: #101521;
+          border-top: 1px solid #1e2738;
+          font-size: 10px;
+          color: #64748b;
+        }
+        .picker-foot kbd {
+          color: #34d399;
+          font-family: inherit;
+          font-weight: 600;
+        }
         .tab-count {
           display: none;
           color: #34d399;
@@ -2217,7 +2647,7 @@
           position: fixed;
           right: 14px;
           bottom: 42px;
-          width: 460px;
+          width: 520px;
           max-height: 75vh;
           background: #0d111a;
           border: 1px solid #233044;
@@ -2258,11 +2688,12 @@
           line-height: 1.5;
         }
         .help td {
-          padding: 3px 0;
+          padding: 4px 0;
           vertical-align: top;
         }
         .help td:first-child {
-          width: 132px;
+          width: 172px;
+          padding-right: 18px;
           color: #38bdf8;
           font-weight: 600;
           white-space: nowrap;
@@ -2302,6 +2733,23 @@
       </style>
       <div class="hud-root">
         <div class="hints-layer" id="hintsLayer"></div>
+        <div class="picker-wrap" id="pickerWrap">
+          <div class="picker-box">
+            <div class="picker-head">
+              <span class="picker-title-head" id="pickerTitle">BOOKMARKS</span>
+              <span class="picker-count" id="pickerCount">0 items</span>
+            </div>
+            <div class="picker-input-wrap">
+              <span class="picker-prefix">&gt;</span>
+              <input class="picker-input" id="pickerInput" type="text" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="picker-list" id="pickerList"></div>
+            <div class="picker-foot">
+              <span><kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> new tab · <kbd>Ctrl+d</kbd> delete</span>
+              <span><kbd>Ctrl+n/p</kbd> or <kbd>↑/↓</kbd> move · <kbd>Esc</kbd> close</span>
+            </div>
+          </div>
+        </div>
         <div class="help" id="help">
           <div class="help-head">
             <h3>VIM-BROWSER — KEYBINDINGS</h3>
@@ -2317,6 +2765,10 @@
               <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
               <tr><td>&lt; / &gt; / =</td><td>Resize sidebar or Inspector (shrink / grow / reset)</td></tr>
               <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
+              <tr><td>g, / Cmd+, / :config</td><td>Open Settings (search engine, homepage, Chrome import)</td></tr>
+              <tr><td>b / B / gh</td><td>Bookmarks picker / bookmark page / history picker</td></tr>
+              <tr><td>m&lt;k&gt; / '&lt;k&gt; / "&lt;k&gt;</td><td>Set quickmark / jump / jump in new tab</td></tr>
+              <tr><td>:import-chrome</td><td>Import bookmarks from Google Chrome</td></tr>
               <tr><td>gD / :net / :con</td><td>Open Inspector (or directly Network/Console)</td></tr>
               <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
               <tr><td>t / x / X</td><td>New tab / close tab / reopen closed tab</td></tr>
@@ -2355,6 +2807,49 @@
         </div>
       </div>
     `;
+
+    const pickerWrap = shadow.getElementById("pickerWrap");
+    const pickerInput = shadow.getElementById("pickerInput");
+    pickerWrap.addEventListener("click", (e) => {
+      if (e.target === pickerWrap) closeLibraryPicker();
+    });
+    pickerInput.addEventListener("input", () => {
+      filterPicker(pickerInput.value);
+    });
+    pickerInput.addEventListener("keydown", (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        closeLibraryPicker();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        openPickedItem(e.shiftKey || e.metaKey || e.ctrlKey);
+        return;
+      }
+      if (e.key === "ArrowDown" || (e.ctrlKey && (e.key === "n" || e.key === "j")) || (e.key === "Tab" && !e.shiftKey)) {
+        e.preventDefault();
+        if (state.picker && state.picker.filtered.length > 0) {
+          state.picker.cursor = (state.picker.cursor + 1) % state.picker.filtered.length;
+          renderPicker();
+        }
+        return;
+      }
+      if (e.key === "ArrowUp" || (e.ctrlKey && (e.key === "p" || e.key === "k")) || (e.key === "Tab" && e.shiftKey)) {
+        e.preventDefault();
+        if (state.picker && state.picker.filtered.length > 0) {
+          state.picker.cursor =
+            (state.picker.cursor - 1 + state.picker.filtered.length) % state.picker.filtered.length;
+          renderPicker();
+        }
+        return;
+      }
+      if (e.ctrlKey && (e.key === "d" || e.key === "D")) {
+        e.preventDefault();
+        deletePickedItem();
+      }
+    });
 
     const helpSearch = shadow.getElementById("helpSearch");
     helpSearch.addEventListener("input", () => {
@@ -2483,6 +2978,11 @@
       helpTable: shadow.getElementById("helpTable"),
       helpEmpty: shadow.getElementById("helpEmpty"),
       helpSearch,
+      pickerWrap,
+      pickerTitle: shadow.getElementById("pickerTitle"),
+      pickerCount: shadow.getElementById("pickerCount"),
+      pickerInput,
+      pickerList: shadow.getElementById("pickerList"),
     };
     renderHud();
     renderTabs();
@@ -2559,7 +3059,8 @@
         state.mode === MODES.FIND ||
         state.mode === MODES.HINTS ||
         state.mode === MODES.VISUAL ||
-        state.mode === MODES.INSPECT
+        state.mode === MODES.INSPECT ||
+        state.mode === MODES.PICKER
       ) {
         return;
       }
@@ -2586,7 +3087,8 @@
         state.mode === MODES.FIND ||
         state.mode === MODES.HINTS ||
         state.mode === MODES.VISUAL ||
-        state.mode === MODES.INSPECT
+        state.mode === MODES.INSPECT ||
+        state.mode === MODES.PICKER
       ) {
         return;
       }

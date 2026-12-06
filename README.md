@@ -28,6 +28,7 @@ Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocke
 - **Native Image Actions** — Hint any image (`<img>`, `<svg>`, or CSS `background-image`) to copy the **real bitmap** straight to the macOS clipboard via Rust, or open it directly.
 - **Paty-Style Vertical Tab Sidebar** — Dedicated side-by-side WebView (`Ctrl+h` / `Ctrl+l`) with Vim navigation, live `/` filtering, and `Shift+j` / `Shift+k` tab reordering.
 - **Built-in Vim DevTools Inspector** — Press `gD` / `Cmd+Option+I` (or `gP` to pick any element by hint!) for a keyboard-only DOM tree, computed styles, live inline style editing, console REPL (`$0`), network monitor, and storage viewer.
+- **Bookmarks, Quickmarks & Searchable History** — Save bookmarks (`B`, `:bm <folder>`), bind instant Vim quickmarks (`m<key>` / `'<key>` / `"<key>`), fuzzy-search bookmarks (`b`) and browsing history (`gh`), or import all your Chrome bookmarks with `:import-chrome`.
 - **Built-in System Monitor** — Press `gm` or run `:stats` to inspect live RAM (RSS) and CPU usage per tab and kill heavy tabs on the spot.
 
 ---
@@ -82,6 +83,18 @@ cargo run -- https://news.ycombinator.com
 | `o` | Swap selection anchor/focus in `VISUAL` mode |
 | `y` | Yank selection to clipboard |
 
+### Bookmarks, Quickmarks & History
+
+| Key | Action |
+| --- | --- |
+| `B` / `:bm [folder]` | Bookmark current page (persisted in `~/.config/vim-browser/data.json`) |
+| `b` / `:bookmarks` | Open fuzzy Bookmarks & Quickmarks picker (`Enter` open, `Shift+Enter` new tab, `Ctrl+d` delete) |
+| `gh` / `:history` | Open fuzzy Browsing History picker |
+| `m<a-z0-9>` | Set Vim quickmark for current page (e.g. `mg` on GitHub) |
+| `'<a-z0-9>` / `"<a-z0-9>` | Jump to quickmark in current tab / open quickmark in new tab |
+| `g,` / `Cmd+,` / `:settings` | Open Settings (`vim-browser://settings` — homepage, search engine, Chrome import) |
+| `:import-chrome` | Import bookmarks from Google Chrome's Default profile on macOS |
+
 ### Built-in Vim DevTools Inspector
 
 | Key | Action |
@@ -124,7 +137,7 @@ cargo run -- https://news.ycombinator.com
 - [x] **Phase 2** — Prefix-free hints for links + native image open & real bitmap clipboard copy
 - [x] **Phase 3** — Native multi-tab manager, vertical Vim sidebar, in-page `/` find, `VISUAL` mode, System Monitor (`:stats`)
 - [x] **Phase 4** — Built-in Vim DevTools / Inspector (DOM tree, computed styles, console, network, element picker via hints)
-- [ ] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy omnibar autocomplete, Chrome import)
+- [x] **Phase 5** — Bookmarks, Quickmarks & History (persistent bookmarks with folders/tags, Vim quickmarks `m<key>` / `'<key>`, searchable history, fuzzy picker, Chrome bookmarks import)
 - [ ] **Phase 6** — Daily-Driver Browser Essentials
   - Downloads manager (`:downloads`, save images/files with progress & folder picker)
   - Session persistence & restore on restart, pinned tabs, and tab groups / workspaces

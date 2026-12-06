@@ -82,6 +82,37 @@ pub enum IpcMessage {
     InspectorSnapshot {
         data: serde_json::Value,
     },
+    AddBookmark {
+        url: String,
+        title: String,
+        #[serde(default)]
+        folder: String,
+    },
+    RemoveBookmark { url: String },
+    SetQuickmark {
+        key: String,
+        url: String,
+        title: String,
+    },
+    RemoveQuickmark { key: String },
+    JumpQuickmark {
+        key: String,
+        #[serde(default)]
+        new_tab: bool,
+    },
+    RemoveHistory { url: String },
+    RequestLibrary { kind: String },
+    ImportChromeBookmarks,
+    ImportChrome {
+        #[serde(default)]
+        bookmarks: bool,
+        #[serde(default)]
+        history: bool,
+    },
+    OpenSettings,
+    RequestSettings,
+    UpdateConfig { config: crate::storage::BrowserConfig },
+    ClearHistory,
     OpenDashboard,
     RequestStats,
     Reload,
@@ -106,14 +137,15 @@ pub struct TabsSnapshot {
     pub tabs: Vec<TabSummary>,
 }
 
-/// Converts user input from `:open` into a navigable URL.
-/// - Keeps explicit schemes (`http://`, `https://`, `file://`, `about:`).
-/// - Treats host-like inputs (`example.com`, `localhost:3000`, `127.0.0.1:8080`) as URLs.
-/// - Falls back to a DuckDuckGo search query for everything else.
-pub fn normalize_target(raw: &str) -> String {
+/// Converts user input from `:open` into a navigable URL using the chosen search engine.
+pub fn normalize_target_with_engine(raw: &str, search_engine: &str, home_url: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return "https://duckduckgo.com".to_string();
+        return if home_url.trim().is_empty() {
+            "https://duckduckgo.com".to_string()
+        } else {
+            home_url.trim().to_string()
+        };
     }
 
     if trimmed.starts_with("http://")
@@ -138,7 +170,18 @@ pub fn normalize_target(raw: &str) -> String {
         return format!("https://{trimmed}");
     }
 
-    format!("https://duckduckgo.com/?q={}", url_encode(trimmed))
+    let q = url_encode(trimmed);
+    match search_engine.to_lowercase().as_str() {
+        "google" => format!("https://www.google.com/search?q={q}"),
+        "brave" => format!("https://search.brave.com/search?q={q}"),
+        "kagi" => format!("https://kagi.com/search?q={q}"),
+        "perplexity" => format!("https://www.perplexity.ai/search?q={q}"),
+        _ => format!("https://duckduckgo.com/?q={q}"),
+    }
+}
+
+pub fn normalize_target(raw: &str) -> String {
+    normalize_target_with_engine(raw, "duckduckgo", "https://duckduckgo.com")
 }
 
 fn url_encode(input: &str) -> String {

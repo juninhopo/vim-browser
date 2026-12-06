@@ -61,6 +61,27 @@
     .app.focused .brand {
       color: #34d399;
     }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .icon-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #64748b;
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .icon-btn:hover {
+      color: #34d399;
+      background: rgba(52, 211, 153, 0.1);
+      border-color: rgba(52, 211, 153, 0.3);
+    }
     .count {
       font-size: 11px;
       color: #64748b;
@@ -254,7 +275,10 @@
   <div class="app" id="app">
     <div class="header">
       <span class="brand"><span class="dot"></span>TABS</span>
-      <span class="count" id="count">0</span>
+      <span class="header-right">
+        <span class="count" id="count">0</span>
+        <button class="icon-btn" id="settingsBtn" type="button" title="Settings (Cmd+,)">⚙</button>
+      </span>
     </div>
     <div class="filter-wrap" id="filterWrap">
       <span class="filter-prefix">/</span>
@@ -276,6 +300,10 @@
       const filterWrap = document.getElementById("filterWrap");
       const filterInput = document.getElementById("filterInput");
       const newTabBtn = document.getElementById("newTabBtn");
+      const settingsBtn = document.getElementById("settingsBtn");
+      settingsBtn.addEventListener("click", () => {
+        ipcSend({ type: "open_settings" });
+      });
 
       const state = {
         tabs: [],
@@ -499,6 +527,11 @@
         }
 
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === ",") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+            return;
+          }
           if (e.key === "t" && !e.shiftKey) {
             e.preventDefault();
             ipcSend({ type: "new_tab", url: null, open_cmd: false });

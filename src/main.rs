@@ -1,5 +1,6 @@
 mod ipc;
 mod metrics;
+mod storage;
 mod tabs;
 
 use std::fs::OpenOptions;
@@ -22,6 +23,7 @@ pub const INSPECTOR_JS: &str = include_str!("inspector.js");
 pub const INSPECTOR_HTML: &str = include_str!("inspector.html");
 pub const SIDEBAR_HTML: &str = include_str!("sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("dashboard.html");
+pub const SETTINGS_HTML: &str = include_str!("settings.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOG_PATH: &str = "/tmp/vim-browser.log";
 
@@ -177,10 +179,15 @@ pub enum UserEvent {
 }
 
 fn main() -> wry::Result<()> {
+    let mut store = storage::Store::load();
     let raw_target = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| HOME_URL.to_string());
-    let start_url = ipc::normalize_target(&raw_target);
+        .unwrap_or_else(|| store.data.config.home_url.clone());
+    let start_url = ipc::normalize_target_with_engine(
+        &raw_target,
+        &store.data.config.search_engine,
+        &store.data.config.home_url,
+    );
     log_line(&format!(
         "startup pid={} url={} log={}",
         std::process::id(),
@@ -199,7 +206,7 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("failed to create window");
 
-    let mut tab_manager = TabManager::new(&window, &proxy)?;
+    let mut tab_manager = TabManager::new(&window, &proxy, store.data.config.sidebar_visible)?;
     tab_manager.create_tab(&window, &proxy, &start_url, false)?;
 
     event_loop.run(move |event, _, control_flow| {
@@ -237,7 +244,11 @@ fn main() -> wry::Result<()> {
                     tab_manager.handle_ready(tab_id);
                 }
                 IpcMessage::Navigate { url } => {
-                    let target = ipc::normalize_target(&url);
+                    let target = ipc::normalize_target_with_engine(
+                        &url,
+                        &store.data.config.search_engine,
+                        &store.data.config.home_url,
+                    );
                     if let Some(wv) = tab_manager.active_webview() {
                         if let Err(err) = wv.load_url(&target) {
                             eprintln!("failed to navigate to {target}: {err}");
@@ -282,10 +293,13 @@ fn main() -> wry::Result<()> {
                     });
                 }
                 IpcMessage::UpdateMeta { title, url } => {
+                    store.record_visit(&url, &title);
                     tab_manager.update_meta(&window, tab_id, title, url);
                 }
                 IpcMessage::NewTab { url, open_cmd } => {
-                    let target = url.as_deref().unwrap_or(TabManager::home_url());
+                    let target = url
+                        .as_deref()
+                        .unwrap_or(store.data.config.home_url.as_str());
                     if let Err(err) = tab_manager.create_tab(&window, &proxy, target, open_cmd) {
                         eprintln!("failed to open new tab: {err}");
                     }
@@ -349,6 +363,121 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::InspectorSnapshot { data } => {
                     tab_manager.forward_inspector_snapshot(tab_id, &data);
+                }
+                IpcMessage::AddBookmark { url, title, folder } => {
+                    let added = store.add_bookmark(&url, &title, &folder);
+                    let msg = if added {
+                        if folder.is_empty() {
+                            format!("Bookmarked: {title}")
+                        } else {
+                            format!("Bookmarked in [{folder}]: {title}")
+                        }
+                    } else {
+                        format!("Updated bookmark: {title}")
+                    };
+                    tab_manager.toast_active(&msg, false);
+                }
+                IpcMessage::RemoveBookmark { url } => {
+                    if store.remove_bookmark(&url) {
+                        tab_manager.push_library_to_active("bookmarks", &store.data);
+                        tab_manager.toast_active("Removed bookmark", false);
+                    }
+                }
+                IpcMessage::SetQuickmark { key, url, title } => {
+                    store.set_quickmark(&key, &url, &title);
+                    tab_manager.toast_active(&format!("Quickmark '{key} -> {url}"), false);
+                }
+                IpcMessage::RemoveQuickmark { key } => {
+                    if store.remove_quickmark(&key) {
+                        tab_manager.push_library_to_active("bookmarks", &store.data);
+                        tab_manager.toast_active(&format!("Removed quickmark '{key}"), false);
+                    }
+                }
+                IpcMessage::JumpQuickmark { key, new_tab } => {
+                    if let Some(qm) = store.get_quickmark(&key).cloned() {
+                        if new_tab {
+                            if let Err(err) =
+                                tab_manager.create_tab(&window, &proxy, &qm.url, false)
+                            {
+                                eprintln!("failed to open quickmark in new tab: {err}");
+                            }
+                        } else if let Some(wv) = tab_manager.active_webview() {
+                            let _ = wv.load_url(&qm.url);
+                        }
+                    } else {
+                        tab_manager.toast_active(&format!("Quickmark '{key} not set"), true);
+                    }
+                }
+                IpcMessage::RemoveHistory { url } => {
+                    if store.remove_history(&url) {
+                        tab_manager.push_library_to_active("history", &store.data);
+                        tab_manager.toast_active("Removed history item", false);
+                    }
+                }
+                IpcMessage::RequestLibrary { kind } => {
+                    tab_manager.push_library_to_active(&kind, &store.data);
+                }
+                IpcMessage::ImportChromeBookmarks => match store.import_chrome_bookmarks() {
+                    Ok(count) => {
+                        let msg = format!("Imported {count} Chrome bookmarks");
+                        tab_manager.toast_active(&msg, false);
+                        tab_manager.push_settings_if_open(&store, Some(&msg), false);
+                    }
+                    Err(err) => {
+                        let msg = format!("Import failed: {err}");
+                        tab_manager.toast_active(&msg, true);
+                        tab_manager.push_settings_if_open(&store, Some(&msg), true);
+                    }
+                },
+                IpcMessage::ImportChrome { bookmarks, history } => {
+                    let mut parts = Vec::new();
+                    let mut errs = Vec::new();
+                    if bookmarks {
+                        match store.import_chrome_bookmarks() {
+                            Ok(n) => parts.push(format!("{n} bookmarks")),
+                            Err(e) => errs.push(format!("bookmarks: {e}")),
+                        }
+                    }
+                    if history {
+                        match store.import_chrome_history() {
+                            Ok(n) => parts.push(format!("{n} history")),
+                            Err(e) => errs.push(format!("history: {e}")),
+                        }
+                    }
+                    let (msg, is_err) = if !errs.is_empty() && parts.is_empty() {
+                        (format!("Import failed: {}", errs.join("; ")), true)
+                    } else if parts.is_empty() {
+                        ("Nothing selected to import".to_string(), true)
+                    } else if !errs.is_empty() {
+                        (
+                            format!("Imported {} (errors: {})", parts.join(", "), errs.join("; ")),
+                            false,
+                        )
+                    } else {
+                        (format!("Imported {} from Chrome", parts.join(" + ")), false)
+                    };
+                    tab_manager.toast_active(&msg, is_err);
+                    tab_manager.push_settings_if_open(&store, Some(&msg), is_err);
+                }
+                IpcMessage::OpenSettings => {
+                    if let Err(err) = tab_manager.open_settings_tab(&window, &proxy) {
+                        eprintln!("failed to open settings: {err}");
+                    } else {
+                        tab_manager.push_settings_if_open(&store, None, false);
+                    }
+                }
+                IpcMessage::RequestSettings => {
+                    tab_manager.push_settings_if_open(&store, None, false);
+                }
+                IpcMessage::UpdateConfig { config } => {
+                    store.update_config(config);
+                    tab_manager.push_settings_if_open(&store, None, false);
+                }
+                IpcMessage::ClearHistory => {
+                    let removed = store.clear_history();
+                    let msg = format!("Cleared {removed} history entries");
+                    tab_manager.toast_active(&msg, false);
+                    tab_manager.push_settings_if_open(&store, Some(&msg), false);
                 }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {
