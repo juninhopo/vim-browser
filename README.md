@@ -153,6 +153,10 @@ cargo run -- https://news.ycombinator.com
 | `j` / `k` / `h` / `l` | Scroll (supports counts, e.g. `5j`) |
 | `d` / `u` (`Ctrl+d` / `Ctrl+u`) | Half-page down / up |
 | `zi` / `zo` / `zz` (`Cmd+`/`-`/`0`) | Zoom in / zoom out / reset zoom (`100%`) |
+| `Space` / `←` / `→` | Video play/pause / seek ±5s (`Shift`: ±15s) even when player UI is hidden |
+| `M` / `[` / `]` / `\` | Mute video / speed `-0.25x` / `+0.25x` / reset `1x` (`:speed 1.5`) |
+| `gv` / `gV` (`:pip`) | Toggle video fullscreen / native macOS Picture-in-Picture |
+| `i` / `Shift+Esc` | Enter `PASS` mode (all keys go straight to site/player; `Esc` returns to `NORMAL`) |
 | `gg` / `G` | Scroll to top / bottom |
 | `H` / `Ctrl+o` / `Cmd+[` | History back |
 | `L` / `Ctrl+i` / `Cmd+]` | History forward |
@@ -177,7 +181,7 @@ cargo run -- https://news.ycombinator.com
   - [x] Session persistence & restore on restart + pinned tabs (`p` in sidebar / `gp` / `:pin`)
   - [x] Page zoom (`zi` / `zo` / `zz` and `Cmd+` / `Cmd-` / `Cmd+0`)
   - [x] Downloads manager (`:downloads` / `gd`, save images via `si` hint, native WebView downloads, reveal in Finder)
-  - [ ] Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
+  - [x] Video sites support (YouTube, Twitch, streaming players: native fullscreen, `PASS` mode, direct Vim play/seek/mute/speed & native macOS Picture-in-Picture)
   - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles
   - [x] Native macOS `.app` bundle (`/Applications/VimBrowser.app`) & auto-update via GitHub Releases (`:update` / Settings + release workflow)
 - [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)

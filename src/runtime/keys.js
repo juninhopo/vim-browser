@@ -1,5 +1,23 @@
   // -------------------- COMMANDS & NORMAL MODE --------------------
 
+  const swallowKeyUp = new Set();
+
+  function swallowNextKeyUp(key) {
+    swallowKeyUp.add(key);
+  }
+
+  window.addEventListener(
+    "keyup",
+    (e) => {
+      if (swallowKeyUp.has(e.key)) {
+        swallowKeyUp.delete(e.key);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
   function executeCommand(raw) {
     const trimmed = raw.trim();
     closePromptBar();
@@ -120,6 +138,25 @@
           ipcSend({ type: "download_url", url: arg });
         }
         break;
+      case "pip":
+        videoTogglePip();
+        break;
+      case "mute":
+        videoToggleMute();
+        break;
+      case "fullscreen":
+      case "fs":
+        videoToggleFullscreen();
+        break;
+      case "speed": {
+        const rate = parseFloat(arg);
+        if (Number.isFinite(rate)) {
+          videoAdjustSpeed(0, rate);
+        } else {
+          showToast("Usage: :speed <0.25..4.0> (e.g. :speed 1.5)");
+        }
+        break;
+      }
       case "r":
       case "reload":
         ipcSend({ type: "reload" });
@@ -196,16 +233,27 @@
     }
 
     if (key === "Escape") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      toggleHelp(false);
-      clearFindHighlights();
-      state.find.query = "";
-      resetBuffers();
+      const hadHudState =
+        state.helpOpen ||
+        state.find.ranges.length > 0 ||
+        Boolean(state.find.query) ||
+        Boolean(state.keyBuffer) ||
+        Boolean(state.countBuffer);
       const active = getDeepActiveElement();
-      if (active && typeof active.blur === "function" && active !== document.body) {
-        active.blur();
+      const hadFocusedEl =
+        active && typeof active.blur === "function" && active !== document.body && active !== document.documentElement;
+
+      if (hadHudState || hadFocusedEl) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleHelp(false);
+        clearFindHighlights();
+        state.find.query = "";
+        resetBuffers();
+        if (hadFocusedEl) active.blur();
       }
+      // If nothing in our HUD needed dismissing, let Escape pass through to the page
+      // so site modals/drawers (like YouTube's sidebar drawer) close naturally.
       return;
     }
 
@@ -295,6 +343,10 @@
         ipcSend({ type: "request_library", kind: "history" });
       } else if (seq === "gd") {
         ipcSend({ type: "open_downloads" });
+      } else if (seq === "gv") {
+        videoToggleFullscreen();
+      } else if (seq === "gV") {
+        videoTogglePip();
       } else if (seq === "si") {
         startHints("save_image");
       } else if (seq === "gI") {
@@ -351,6 +403,63 @@
     const step = 80 * count;
 
     switch (key) {
+      case "i":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        setMode(MODES.PASSTHROUGH);
+        showToast("PASS mode — keys go directly to page (Esc to return)", 2200);
+        break;
+      case " ":
+        if (videoTogglePlay()) {
+          swallowNextKeyUp(" ");
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          resetBuffers();
+        }
+        break;
+      case "ArrowLeft":
+        if (videoSeek(e.shiftKey ? -15 : -5)) {
+          swallowNextKeyUp("ArrowLeft");
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          resetBuffers();
+        }
+        break;
+      case "ArrowRight":
+        if (videoSeek(e.shiftKey ? 15 : 5)) {
+          swallowNextKeyUp("ArrowRight");
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          resetBuffers();
+        }
+        break;
+      case "M":
+        swallowNextKeyUp("M");
+        swallowNextKeyUp("m");
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        videoToggleMute();
+        break;
+      case "[":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        videoAdjustSpeed(-0.25);
+        break;
+      case "]":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        videoAdjustSpeed(0.25);
+        break;
+      case "\\":
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        resetBuffers();
+        videoAdjustSpeed(0, 1.0);
+        break;
       case "f":
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -669,6 +778,24 @@
         ipcSend({ type: "switch_tab", index: parseInt(e.key, 10) - 1 });
         return;
       }
+    }
+
+    if (state.mode === MODES.PASSTHROUGH) {
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setMode(MODES.NORMAL);
+        showToast("NORMAL mode", 1200);
+      }
+      return;
+    }
+
+    if (e.shiftKey && e.key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setMode(MODES.PASSTHROUGH);
+      showToast("PASS mode — keys go directly to page (Esc to return)", 2200);
+      return;
     }
 
     if (state.mode === MODES.PICKER) {

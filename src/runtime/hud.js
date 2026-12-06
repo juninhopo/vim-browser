@@ -10,7 +10,7 @@
       "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: none; background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
 
-    shadow.innerHTML = `
+    setHtmlSafe(shadow, `
       <style>
         *, *::before, *::after {
           box-sizing: border-box;
@@ -259,6 +259,7 @@
         .mode[data-mode="VISUAL"] { background: #be185d; color: #fdf2f8; }
         .mode[data-mode="INSPECT"] { background: #14b8a6; color: #042f2e; }
         .mode[data-mode="PICKER"] { background: #0284c7; color: #f0f9ff; }
+        .mode[data-mode="PASS"] { background: #7c3aed; color: #f5f3ff; }
         .picker-wrap {
           display: none;
           pointer-events: auto;
@@ -635,6 +636,9 @@
               <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
               <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
               <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>
+              <tr><td>Space / ← / →</td><td>Video play/pause / seek ±5s (Shift: ±15s)</td></tr>
+              <tr><td>M / [ / ] / \</td><td>Video mute / speed -0.25x / +0.25x / 1x</td></tr>
+              <tr><td>gv / gV / i</td><td>Video fullscreen / PiP / PASS mode (all keys to site)</td></tr>
               <tr><td>gi / Esc / ?</td><td>Focus input / NORMAL mode / toggle help</td></tr>
             </table>
             <div class="help-empty" id="helpEmpty">No matching keybindings</div>
@@ -661,7 +665,7 @@
           </div>
         </div>
       </div>
-    `;
+    `);
 
     const dlCard = shadow.getElementById("dlCard");
     dlCard.addEventListener("click", () => {

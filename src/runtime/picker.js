@@ -451,7 +451,7 @@
 
     hud.pickerCount.textContent = `${list.length} items`;
     hud.pickerInputWrap.classList.toggle("active", state.picker.searching);
-    hud.pickerList.innerHTML = "";
+    hud.pickerList.replaceChildren();
 
     if (list.length === 0) {
       const empty = document.createElement("div");

@@ -118,14 +118,17 @@
           entry.status = resp.status;
           entry.durationMs = Math.round(performance.now() - start);
           try {
-            resp
-              .clone()
-              .text()
-              .then((txt) => {
-                entry.preview = txt.slice(0, 3000);
-                schedulePush();
-              })
-              .catch(() => {});
+            const ct = (resp.headers && resp.headers.get && resp.headers.get("content-type")) || "";
+            if (state.active && (ct.includes("json") || ct.includes("text") || ct.includes("xml"))) {
+              resp
+                .clone()
+                .text()
+                .then((txt) => {
+                  entry.preview = txt.slice(0, 3000);
+                  schedulePush();
+                })
+                .catch(() => {});
+            }
           } catch (_) {}
           schedulePush();
           return resp;
@@ -194,7 +197,7 @@
     host.style.cssText =
       "all: initial; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
-    shadow.innerHTML = `
+    const hlHtml = `
       <style>
         .hl-box {
           display: none;
@@ -213,7 +216,7 @@
           border: 1px solid #34d399;
           border-radius: 4px;
           padding: 2px 6px;
-          font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+          font-family: "Menlo", "SF Mono", ui-monospace, monospace;
           font-size: 11px;
           font-weight: 600;
           white-space: nowrap;
@@ -224,6 +227,15 @@
       <div class="hl-box" id="box"></div>
       <div class="hl-tag" id="tag"></div>
     `;
+    try {
+      const p =
+        window.trustedTypes && typeof window.trustedTypes.createPolicy === "function"
+          ? window.trustedTypes.createPolicy("vim-browser-hl", { createHTML: (s) => s })
+          : null;
+      shadow.innerHTML = p ? p.createHTML(hlHtml) : hlHtml;
+    } catch (_) {
+      shadow.innerHTML = hlHtml;
+    }
     document.documentElement.appendChild(host);
     hl = { host, box: shadow.getElementById("box"), tag: shadow.getElementById("tag") };
   }

@@ -32,6 +32,33 @@ const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
 
 #[cfg(target_os = "macos")]
+fn enable_webview_fullscreen(webview: &WebView) {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    use wry::WebViewExtMacOS;
+
+    let wk = webview.webview();
+    unsafe {
+        let config: *mut AnyObject = msg_send![&*wk, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let responds: bool =
+            msg_send![prefs, respondsToSelector: sel!(setElementFullscreenEnabled:)];
+        if responds {
+            let _: () = msg_send![prefs, setElementFullscreenEnabled: true];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn enable_webview_fullscreen(_webview: &WebView) {}
+
+#[cfg(target_os = "macos")]
 fn round_webview_corners(webview: &WebView, radius: f64) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
@@ -311,6 +338,7 @@ impl TabManager {
             })
             .build_as_child(window)?;
         round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
+        enable_webview_fullscreen(&webview);
 
         if activate {
             if let Some(prev) = self.tabs.get(self.active) {
@@ -844,6 +872,88 @@ impl TabManager {
                     );
                 }
             }
+        }
+    }
+
+    pub fn native_click(&self, window: &Window, page_x: f64, page_y: f64) {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::encode::{Encode, Encoding, RefEncode};
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use tao::platform::macos::WindowExtMacOS;
+
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct NSPoint {
+                x: f64,
+                y: f64,
+            }
+            unsafe impl Encode for NSPoint {
+                const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+            }
+            unsafe impl RefEncode for NSPoint {
+                const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+            }
+
+            let scale = window.scale_factor();
+            let win_h = window.inner_size().height as f64 / scale;
+            let page_left = if self.sidebar_visible {
+                self.sidebar_width
+            } else {
+                FRAME_INSET_LOGICAL
+            };
+            let page_top = FRAME_INSET_LOGICAL;
+
+            let loc = NSPoint {
+                x: page_left + page_x,
+                y: win_h - (page_top + page_y),
+            };
+
+            unsafe {
+                let ns_win = window.ns_window() as *mut AnyObject;
+                if ns_win.is_null() {
+                    return;
+                }
+                let win_num: isize = msg_send![ns_win, windowNumber];
+                let null_ctx: *mut AnyObject = std::ptr::null_mut();
+
+                // NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseUp = 2
+                let down: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    mouseEventWithType: 1usize,
+                    location: loc,
+                    modifierFlags: 0usize,
+                    timestamp: 0.0f64,
+                    windowNumber: win_num,
+                    context: null_ctx,
+                    eventNumber: 0isize,
+                    clickCount: 1isize,
+                    pressure: 1.0f32
+                ];
+                let up: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    mouseEventWithType: 2usize,
+                    location: loc,
+                    modifierFlags: 0usize,
+                    timestamp: 0.0f64,
+                    windowNumber: win_num,
+                    context: null_ctx,
+                    eventNumber: 0isize,
+                    clickCount: 1isize,
+                    pressure: 0.0f32
+                ];
+                if !down.is_null() {
+                    let _: () = msg_send![ns_win, sendEvent: down];
+                }
+                if !up.is_null() {
+                    let _: () = msg_send![ns_win, sendEvent: up];
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (window, page_x, page_y);
         }
     }
 

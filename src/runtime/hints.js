@@ -276,6 +276,15 @@
         ipcSend({ type: "new_tab", url: link.href });
         return;
       }
+      // Use a real native macOS NSEvent click so isTrusted === true (works on YouTube Skip Ad,
+      // Shadow DOM buttons, and anti-bot controls that ignore synthetic JS el.click()).
+      const r = item.rect;
+      if (r && r.width > 0 && r.height > 0) {
+        const cx = r.left + r.width * 0.5;
+        const cy = r.top + r.height * 0.5;
+        ipcSend({ type: "native_click", x: cx, y: cy });
+        return;
+      }
       el.focus && el.focus();
       el.click();
       return;
@@ -375,10 +384,39 @@
     }
   }
 
+  function wakeVideoPlayerControls() {
+    const videos = queryAllDeep("video");
+    for (const v of videos) {
+      const rect = v.getBoundingClientRect();
+      if (rect.width < 100 || rect.height < 80) continue;
+      const target =
+        (v.closest &&
+          v.closest("#movie_player, .html5-video-player, .video-player, [data-a-target='video-player']")) ||
+        v;
+      try {
+        if (target.classList && target.classList.contains("ytp-autohide")) {
+          target.classList.remove("ytp-autohide");
+        }
+        const ev = new MouseEvent("mousemove", {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width * 0.5),
+          clientY: Math.round(rect.bottom - 24),
+        });
+        target.dispatchEvent(ev);
+        v.dispatchEvent(ev);
+      } catch (_) {}
+    }
+  }
+
   function startHints(action) {
     if (!hud) mountHud();
     toggleHelp(false);
     cancelHints(false);
+
+    if (action === "click") {
+      wakeVideoPlayerControls();
+    }
 
     let rawTargets = [];
     if (action === "click") rawTargets = collectClickableTargets();
@@ -438,7 +476,7 @@
       return { code, el: target.el, rect, badgeEl, boxEl, meta: target.meta };
     });
 
-    hud.hintsLayer.innerHTML = "";
+    hud.hintsLayer.replaceChildren();
     hud.hintsLayer.appendChild(frag);
     hud.hintsLayer.style.display = "block";
     try {
@@ -467,7 +505,7 @@
         visibleCount++;
         const matchedPart = item.code.slice(0, typed.length).toUpperCase();
         const restPart = item.code.slice(typed.length).toUpperCase();
-        item.badgeEl.innerHTML = `<span class="hint-matched">${matchedPart}</span>${restPart}`;
+        setHtmlSafe(item.badgeEl, `<span class="hint-matched">${matchedPart}</span>${restPart}`);
         if (item.code === typed) {
           exactMatch = item;
         }
@@ -487,7 +525,7 @@
   function cancelHints(returnToNormal = true) {
     const wasInspectPick = state.hints && state.hints.action === "inspect_pick";
     if (hud && hud.hintsLayer) {
-      hud.hintsLayer.innerHTML = "";
+      hud.hintsLayer.replaceChildren();
       hud.hintsLayer.style.display = "none";
     }
     state.hints = null;

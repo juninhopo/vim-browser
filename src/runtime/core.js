@@ -62,6 +62,7 @@
     VISUAL: "VISUAL",
     INSPECT: "INSPECT",
     PICKER: "PICKER",
+    PASSTHROUGH: "PASS",
   };
 
   const HINT_ALPHABET = "sadfjklewcmpgh";
@@ -124,6 +125,21 @@
       }
       return root;
     };
+  }
+
+  const trustedPolicy = (() => {
+    try {
+      if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+        return window.trustedTypes.createPolicy("vim-browser-hud", {
+          createHTML: (s) => s,
+        });
+      }
+    } catch (_) {}
+    return null;
+  })();
+
+  function setHtmlSafe(el, html) {
+    el.innerHTML = trustedPolicy ? trustedPolicy.createHTML(html) : html;
   }
 
   let hud = null;

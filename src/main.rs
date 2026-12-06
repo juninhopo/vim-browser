@@ -31,6 +31,8 @@ pub const RUNTIME_JS: &str = concat!(
     "\n",
     include_str!("runtime/hints.js"),
     "\n",
+    include_str!("runtime/video.js"),
+    "\n",
     include_str!("runtime/keys.js"),
     "\n",
     include_str!("runtime/hud.js"),
@@ -628,6 +630,9 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::DragWindow => {
                     let _ = window.drag_window();
+                }
+                IpcMessage::NativeClick { x, y } => {
+                    tab_manager.native_click(&window, x, y);
                 }
                 IpcMessage::OpenInspector { tab, focus } => {
                     tab_manager.open_inspector(&window, tab, focus);
