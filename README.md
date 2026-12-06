@@ -35,11 +35,20 @@ Chrome + Vim extensions hit hard browser walls: extension sandboxes, CORS-blocke
 
 ## Quick Start
 
+### Run from source
 ```bash
 cargo run
 # or open a URL / search query directly
 cargo run -- https://news.ycombinator.com
 ```
+
+### Build & Install macOS App (`/Applications/VimBrowser.app`)
+```bash
+./scripts/bundle-macos.sh --install
+open /Applications/VimBrowser.app
+```
+
+Check for updates anytime via `:update` or **Settings (`Cmd+,`) → Check for Updates** (auto-downloads and replaces `/Applications/VimBrowser.app` from GitHub Releases).
 
 ---
 
@@ -144,5 +153,5 @@ cargo run -- https://news.ycombinator.com
   - [ ] Downloads manager (`:downloads`, save images/files with `si` hint, progress & history)
   - [ ] Video sites support (YouTube, Twitch, streaming players: fullscreen, Vim-friendly playback/seek/volume passthrough, Picture-in-Picture)
   - [ ] Audio indicator & mute per tab, private / incognito windows, multiple profiles
-  - [ ] Native macOS `.app` bundle (`/Applications/VimBrowser.app`), auto-update via GitHub Releases, and custom config file (`~/.config/vim-browser/config.toml`)
+  - [x] Native macOS `.app` bundle (`/Applications/VimBrowser.app`) & auto-update via GitHub Releases (`:update` / Settings + release workflow)
 - [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)

@@ -117,6 +117,8 @@ pub enum IpcMessage {
     RequestSettings,
     UpdateConfig { config: crate::storage::BrowserConfig },
     ClearHistory,
+    CheckUpdate,
+    InstallUpdate { download_url: String },
     OpenDashboard,
     RequestStats,
     Reload,

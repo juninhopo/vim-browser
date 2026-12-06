@@ -350,6 +350,20 @@
     </div>
 
     <div class="section">
+      <div class="section-title">App &amp; Updates</div>
+
+      <div class="row" data-item="check_update">
+        <div class="row-info">
+          <div class="row-label">vim-browser <span id="versionLabel">v0.1.0</span></div>
+          <div class="row-desc" id="updateDesc">Check GitHub Releases for new macOS builds (:update)</div>
+        </div>
+        <div class="control">
+          <span class="pill action" id="updatePill">Check for Updates</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
       <div class="section-title">Data &amp; Import</div>
 
       <div class="row" data-item="import_chrome">
@@ -431,6 +445,9 @@
       const sidebarPill = document.getElementById("sidebarPill");
       const autofocusPill = document.getElementById("autofocusPill");
       const sessionPill = document.getElementById("sessionPill");
+      const versionLabel = document.getElementById("versionLabel");
+      const updateDesc = document.getElementById("updateDesc");
+      const updatePill = document.getElementById("updatePill");
       const engineModal = document.getElementById("engineModal");
       const engineList = document.getElementById("engineList");
       const importModal = document.getElementById("importModal");
@@ -447,6 +464,7 @@
         editing: false,
         modalOpen: null, // null | "engine" | "import"
         modalCursor: 0,
+        pendingUpdateUrl: null,
         config: {
           home_url: "https://duckduckgo.com",
           search_engine: "duckduckgo",
@@ -618,6 +636,16 @@
           state.config.restore_session = !state.config.restore_session;
           render();
           saveConfig();
+          return;
+        }
+        if (item === "check_update") {
+          if (state.pendingUpdateUrl) {
+            showBanner("Downloading & installing update...");
+            ipcSend({ type: "install_update", download_url: state.pendingUpdateUrl });
+          } else {
+            showBanner("Checking GitHub Releases...");
+            ipcSend({ type: "check_update" });
+          }
           return;
         }
         if (item === "import_chrome") {
@@ -829,6 +857,7 @@
 
       window.__SETTINGS_UPDATE__ = (payload, notice, isErr) => {
         if (payload) {
+          if (payload.version) versionLabel.textContent = `v${payload.version}`;
           if (payload.config) state.config = payload.config;
           if (payload.path) configPathEl.textContent = payload.path;
           statBm.textContent = String(payload.bookmarks_count ?? 0);
@@ -837,6 +866,26 @@
         }
         if (notice) showBanner(notice, Boolean(isErr));
         render();
+      };
+
+      window.__SETTINGS_UPDATE_INFO__ = (info, notice, isErr) => {
+        if (info) {
+          versionLabel.textContent = `v${info.current}`;
+          if (info.update_available && info.download_url) {
+            state.pendingUpdateUrl = info.download_url;
+            updateDesc.textContent = `New version v${info.latest} ready to install into /Applications/VimBrowser.app`;
+            updatePill.textContent = `Install v${info.latest}`;
+          } else if (info.update_available) {
+            state.pendingUpdateUrl = null;
+            updateDesc.textContent = `v${info.latest} available on GitHub Releases`;
+            updatePill.textContent = "Check Again";
+          } else {
+            state.pendingUpdateUrl = null;
+            updateDesc.textContent = `Up to date (latest: v${info.latest})`;
+            updatePill.textContent = "Check for Updates";
+          }
+        }
+        if (notice) showBanner(notice, Boolean(isErr));
       };
 
       render();

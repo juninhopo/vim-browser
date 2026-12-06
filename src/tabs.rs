@@ -1099,6 +1099,7 @@ impl TabManager {
             return;
         };
         let payload = serde_json::json!({
+            "version": crate::updater::CURRENT_VERSION,
             "config": store.data.config,
             "path": store.path_display(),
             "bookmarks_count": store.data.bookmarks.len(),
@@ -1111,6 +1112,26 @@ impl TabManager {
         ) {
             let script = format!(
                 "window.__SETTINGS_UPDATE__ && window.__SETTINGS_UPDATE__({p_json}, {n_json}, {is_err});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_update_to_settings(
+        &self,
+        info: &crate::updater::UpdateInfo,
+        notice: Option<&str>,
+        is_err: bool,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_settings) else {
+            return;
+        };
+        if let (Ok(i_json), Ok(n_json)) = (
+            serde_json::to_string(info),
+            serde_json::to_string(&notice),
+        ) {
+            let script = format!(
+                "window.__SETTINGS_UPDATE_INFO__ && window.__SETTINGS_UPDATE_INFO__({i_json}, {n_json}, {is_err});"
             );
             let _ = tab.webview.evaluate_script(&script);
         }

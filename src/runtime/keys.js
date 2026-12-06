@@ -101,6 +101,10 @@
       case "prefs":
         ipcSend({ type: "open_settings" });
         break;
+      case "update":
+      case "check-update":
+        ipcSend({ type: "check_update" });
+        break;
       case "r":
       case "reload":
         ipcSend({ type: "reload" });

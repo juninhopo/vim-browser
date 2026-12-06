@@ -2,6 +2,7 @@ mod ipc;
 mod metrics;
 mod storage;
 mod tabs;
+mod updater;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -190,6 +191,11 @@ fn setup_macos_edit_menu() {}
 pub enum UserEvent {
     Ipc { tab_id: usize, msg: IpcMessage },
     Toast { message: String, is_error: bool },
+    UpdateChecked {
+        res: Result<updater::UpdateInfo, String>,
+        silent_if_current: bool,
+    },
+    UpdateInstalled(Result<String, String>),
 }
 
 fn main() -> wry::Result<()> {
@@ -240,6 +246,14 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::Init) => {
                 setup_macos_edit_menu();
                 set_dock_icon(APP_ICON_PNG);
+                let bg_proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let _ = bg_proxy.send_event(UserEvent::UpdateChecked {
+                        res: updater::check_for_updates(),
+                        silent_if_current: true,
+                    });
+                });
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -257,6 +271,51 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Toast { message, is_error }) => {
                 tab_manager.toast_active(&message, is_error);
             }
+            Event::UserEvent(UserEvent::UpdateChecked {
+                res,
+                silent_if_current,
+            }) => match res {
+                Ok(info) => {
+                    if info.update_available {
+                        let msg = format!(
+                            "Update available: v{} (current v{}) — open Settings (Cmd+,) to install",
+                            info.latest, info.current
+                        );
+                        tab_manager.toast_active(&msg, false);
+                        tab_manager.push_update_to_settings(&info, Some(&msg), false);
+                    } else if !silent_if_current {
+                        let msg = format!("vim-browser v{} is up to date", info.current);
+                        tab_manager.toast_active(&msg, false);
+                        tab_manager.push_update_to_settings(&info, Some(&msg), false);
+                    }
+                }
+                Err(err) => {
+                    if !silent_if_current {
+                        let msg = if err.contains("404") {
+                            format!(
+                                "v{} (no GitHub Release published yet)",
+                                updater::CURRENT_VERSION
+                            )
+                        } else {
+                            format!("Update check failed: {err}")
+                        };
+                        tab_manager.toast_active(&msg, true);
+                        tab_manager.push_settings_if_open(&store, Some(&msg), true);
+                    }
+                }
+            },
+            Event::UserEvent(UserEvent::UpdateInstalled(res)) => match res {
+                Ok(msg) => {
+                    log_line(&msg);
+                    store.save_session(tab_manager.export_session());
+                    *control_flow = ControlFlow::Exit;
+                }
+                Err(err) => {
+                    let msg = format!("Update install failed: {err}");
+                    tab_manager.toast_active(&msg, true);
+                    tab_manager.push_settings_if_open(&store, Some(&msg), true);
+                }
+            },
             Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
                 match &msg {
                     IpcMessage::RequestStats
@@ -522,6 +581,25 @@ fn main() -> wry::Result<()> {
                     let msg = format!("Cleared {removed} history entries");
                     tab_manager.toast_active(&msg, false);
                     tab_manager.push_settings_if_open(&store, Some(&msg), false);
+                }
+                IpcMessage::CheckUpdate => {
+                    tab_manager.toast_active("Checking GitHub Releases for updates...", false);
+                    let upd_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let _ = upd_proxy.send_event(UserEvent::UpdateChecked {
+                            res: updater::check_for_updates(),
+                            silent_if_current: false,
+                        });
+                    });
+                }
+                IpcMessage::InstallUpdate { download_url } => {
+                    tab_manager.toast_active("Downloading & installing update...", false);
+                    let upd_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let _ = upd_proxy.send_event(UserEvent::UpdateInstalled(
+                            updater::install_update(&download_url),
+                        ));
+                    });
                 }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {
