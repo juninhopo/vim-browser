@@ -69,6 +69,7 @@ pub enum IpcMessage {
     FocusPage,
     ToggleSidebar,
     ResizeSidebar { delta: i32 },
+    DragWindow,
     OpenInspector {
         tab: Option<String>,
         #[serde(default = "default_true")]

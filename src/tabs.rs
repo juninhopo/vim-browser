@@ -21,12 +21,34 @@ pub const INSPECTOR_TAB_ID: usize = usize::MAX;
 const SIDEBAR_WIDTH_DEFAULT: f64 = 240.0;
 const SIDEBAR_WIDTH_MIN: f64 = 160.0;
 const SIDEBAR_WIDTH_MAX: f64 = 520.0;
+const FRAME_INSET_LOGICAL: f64 = 6.0;
+const WEBVIEW_CORNER_RADIUS: f64 = 10.0;
 const INSPECTOR_PCT_DEFAULT: f64 = 42.0;
 const INSPECTOR_PCT_MIN: f64 = 20.0;
 const INSPECTOR_PCT_MAX: f64 = 80.0;
 const IPC_TOKEN_PLACEHOLDER: &str = "__VIM_IPC_TOKEN__";
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+
+#[cfg(target_os = "macos")]
+fn round_webview_corners(webview: &WebView, radius: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use wry::WebViewExtMacOS;
+
+    let wk = webview.webview();
+    unsafe {
+        let _: () = msg_send![&*wk, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![&*wk, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setCornerRadius: radius];
+            let _: () = msg_send![layer, setMasksToBounds: true];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn round_webview_corners(_webview: &WebView, _radius: f64) {}
 
 pub struct Tab {
     pub id: usize,
@@ -117,6 +139,7 @@ impl TabManager {
                 }
             })
             .build_as_child(window)?;
+        round_webview_corners(&inspector, WEBVIEW_CORNER_RADIUS);
 
         Ok(Self {
             session_token,
@@ -166,37 +189,46 @@ impl TabManager {
         Self::sidebar_rect_with_width(window, self.sidebar_width)
     }
 
-    fn content_area(&self, window: &Window) -> (i32, u32, u32) {
+    fn frame_inset_phys(window: &Window) -> u32 {
+        (FRAME_INSET_LOGICAL * window.scale_factor()).round() as u32
+    }
+
+    fn content_area(&self, window: &Window) -> (i32, i32, u32, u32) {
         let size = window.inner_size();
-        let sw = if self.sidebar_visible {
+        let inset = Self::frame_inset_phys(window);
+        let left = if self.sidebar_visible {
             Self::sidebar_phys_width_for(window, self.sidebar_width).min(size.width)
         } else {
-            0
+            inset
         };
-        (sw as i32, size.width.saturating_sub(sw), size.height)
+        let top = inset;
+        let w = size.width.saturating_sub(left + inset);
+        let h = size.height.saturating_sub(inset * 2);
+        (left as i32, top as i32, w, h)
     }
 
     fn page_rect(&self, window: &Window) -> Rect {
-        let (x, w, h) = self.content_area(window);
+        let (x, y, w, h) = self.content_area(window);
+        let gap = Self::frame_inset_phys(window);
         let page_h = if self.inspector_open {
             let insp_h = ((h as f64) * (self.inspector_height_pct / 100.0)).round() as u32;
-            h.saturating_sub(insp_h.min(h.saturating_sub(120)))
+            h.saturating_sub(insp_h.min(h.saturating_sub(120)) + gap)
         } else {
             h
         };
         Rect {
-            position: PhysicalPosition::new(x, 0).into(),
+            position: PhysicalPosition::new(x, y).into(),
             size: PhysicalSize::new(w, page_h).into(),
         }
     }
 
     fn inspector_rect(&self, window: &Window) -> Rect {
-        let (x, w, h) = self.content_area(window);
+        let (x, y, w, h) = self.content_area(window);
         let insp_h = ((h as f64) * (self.inspector_height_pct / 100.0)).round() as u32;
         let clamped_h = insp_h.min(h.saturating_sub(120));
-        let y = h.saturating_sub(clamped_h) as i32;
+        let insp_y = y + h.saturating_sub(clamped_h) as i32;
         Rect {
-            position: PhysicalPosition::new(x, y).into(),
+            position: PhysicalPosition::new(x, insp_y).into(),
             size: PhysicalSize::new(w, clamped_h).into(),
         }
     }
@@ -248,6 +280,7 @@ impl TabManager {
                 }
             })
             .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
 
         if activate {
             if let Some(prev) = self.tabs.get(self.active) {
@@ -909,6 +942,7 @@ impl TabManager {
                 }
             })
             .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
 
         if let Some(prev) = self.tabs.get(self.active) {
             let _ = prev.webview.set_visible(false);
@@ -1083,6 +1117,7 @@ impl TabManager {
                 }
             })
             .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
 
         if let Some(prev) = self.tabs.get(self.active) {
             let _ = prev.webview.set_visible(false);

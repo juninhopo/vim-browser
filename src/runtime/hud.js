@@ -58,6 +58,27 @@
         .hint-matched {
           opacity: 0.38;
         }
+        .scroll-track {
+          display: none;
+          position: fixed;
+          top: 6px;
+          right: 3px;
+          bottom: 34px;
+          width: 4px;
+          pointer-events: none;
+        }
+        .scroll-thumb {
+          position: absolute;
+          left: 0;
+          width: 4px;
+          min-height: 28px;
+          border-radius: 999px;
+          background: rgba(148, 163, 184, 0.38);
+          transition: background 120ms ease;
+        }
+        .scroll-thumb.active {
+          background: rgba(52, 211, 153, 0.72);
+        }
         .dock {
           position: fixed;
           left: 0;
@@ -449,6 +470,9 @@
       </style>
       <div class="hud-root">
         <div class="hints-layer" id="hintsLayer"></div>
+        <div class="scroll-track" id="scrollTrack">
+          <div class="scroll-thumb" id="scrollThumb"></div>
+        </div>
         <div class="picker-wrap" id="pickerWrap">
           <div class="picker-box">
             <div class="picker-head">
@@ -709,6 +733,8 @@
       findEl: shadow.getElementById("findCount"),
       keysEl: shadow.getElementById("keys"),
       scrollEl: shadow.getElementById("scroll"),
+      scrollTrack: shadow.getElementById("scrollTrack"),
+      scrollThumb: shadow.getElementById("scrollThumb"),
       helpEl: shadow.getElementById("help"),
       helpBody: shadow.getElementById("helpBody"),
       helpTable: shadow.getElementById("helpTable"),
@@ -856,7 +882,43 @@
 
   hookHistory();
 
+  function injectSlimScrollbar() {
+    if (document.querySelector("style[data-vim-browser-scrollbar]")) return;
+    const style = document.createElement("style");
+    style.setAttribute("data-vim-browser-scrollbar", "1");
+    style.textContent = `
+      html {
+        scrollbar-width: none !important;
+      }
+      html::-webkit-scrollbar,
+      body::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.28);
+        border-radius: 999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(52, 211, 153, 0.55);
+      }
+      ::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function onReady() {
+    injectSlimScrollbar();
     mountHud();
     syncTitleAndUrl();
     ipcSend({ type: "ready" });

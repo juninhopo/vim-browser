@@ -715,23 +715,43 @@
     handleNormalKey(e);
   }
 
+  let scrollGlowTimer = null;
+
   function updateScrollIndicator() {
     if (!hud) return;
     const root = document.scrollingElement || document.documentElement;
     if (!root) {
       hud.scrollEl.textContent = "ALL";
+      if (hud.scrollTrack) hud.scrollTrack.style.display = "none";
       return;
     }
     const maxScroll = root.scrollHeight - window.innerHeight;
     if (maxScroll <= 1) {
       hud.scrollEl.textContent = "ALL";
-    } else if (root.scrollTop <= 1) {
-      hud.scrollEl.textContent = "TOP";
-    } else if (root.scrollTop >= maxScroll - 1) {
-      hud.scrollEl.textContent = "BOT";
+      if (hud.scrollTrack) hud.scrollTrack.style.display = "none";
     } else {
-      const pct = Math.round((root.scrollTop / maxScroll) * 100);
-      hud.scrollEl.textContent = `${pct}%`;
+      if (root.scrollTop <= 1) {
+        hud.scrollEl.textContent = "TOP";
+      } else if (root.scrollTop >= maxScroll - 1) {
+        hud.scrollEl.textContent = "BOT";
+      } else {
+        const pct = Math.round((root.scrollTop / maxScroll) * 100);
+        hud.scrollEl.textContent = `${pct}%`;
+      }
+      if (hud.scrollTrack && hud.scrollThumb) {
+        hud.scrollTrack.style.display = "block";
+        const trackH = Math.max(1, window.innerHeight - 40);
+        const thumbH = Math.max(28, Math.round((window.innerHeight / root.scrollHeight) * trackH));
+        const ratio = Math.max(0, Math.min(1, root.scrollTop / maxScroll));
+        const thumbTop = Math.round(ratio * (trackH - thumbH));
+        hud.scrollThumb.style.height = `${thumbH}px`;
+        hud.scrollThumb.style.transform = `translateY(${thumbTop}px)`;
+        hud.scrollThumb.classList.add("active");
+        if (scrollGlowTimer) clearTimeout(scrollGlowTimer);
+        scrollGlowTimer = setTimeout(() => {
+          if (hud && hud.scrollThumb) hud.scrollThumb.classList.remove("active");
+        }, 500);
+      }
     }
   }
 

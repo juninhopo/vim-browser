@@ -185,8 +185,36 @@ fn setup_macos_edit_menu() {
 #[cfg(not(target_os = "macos"))]
 fn set_dock_icon(_png_bytes: &[u8]) {}
 
+#[cfg(target_os = "macos")]
+fn style_macos_window_bg(window: &tao::window::Window) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use tao::platform::macos::WindowExtMacOS;
+
+    unsafe {
+        let ns_win = window.ns_window() as *mut AnyObject;
+        if ns_win.is_null() {
+            return;
+        }
+        // Obsidian #0d111a (13, 17, 26)
+        let color: *mut AnyObject = msg_send![
+            class!(NSColor),
+            colorWithSRGBRed: 13.0_f64 / 255.0,
+            green: 17.0_f64 / 255.0,
+            blue: 26.0_f64 / 255.0,
+            alpha: 1.0_f64
+        ];
+        if !color.is_null() {
+            let _: () = msg_send![ns_win, setBackgroundColor: color];
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 fn setup_macos_edit_menu() {}
+
+#[cfg(not(target_os = "macos"))]
+fn style_macos_window_bg(_window: &tao::window::Window) {}
 
 pub enum UserEvent {
     Ipc { tab_id: usize, msg: IpcMessage },
@@ -220,12 +248,22 @@ fn main() -> wry::Result<()> {
     set_dock_icon(APP_ICON_PNG);
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    let mut window_builder = WindowBuilder::new()
         .with_title("vim-browser")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(800.0, 600.0))
+        .with_min_inner_size(LogicalSize::new(800.0, 600.0));
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        window_builder = window_builder
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true);
+    }
+    let window = window_builder
         .build(&event_loop)
         .expect("failed to create window");
+    style_macos_window_bg(&window);
 
     let mut tab_manager = TabManager::new(&window, &proxy, store.data.config.sidebar_visible)?;
     let restored = if cli_arg.is_none() && store.data.config.restore_session {
@@ -445,6 +483,9 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::ResizeSidebar { delta } => {
                     tab_manager.resize_sidebar(&window, delta);
+                }
+                IpcMessage::DragWindow => {
+                    let _ = window.drag_window();
                 }
                 IpcMessage::OpenInspector { tab, focus } => {
                     tab_manager.open_inspector(&window, tab, focus);

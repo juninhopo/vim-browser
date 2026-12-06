@@ -24,18 +24,23 @@
       flex-direction: column;
       height: 100%;
       width: 100%;
-      border-right: 1px solid #1e2636;
+      border-right: 1px solid transparent;
       transition: border-color 120ms ease, background 120ms ease;
     }
     .app.focused {
       border-right-color: #34d399;
       background: #101521;
     }
+    .drag-strip {
+      height: 34px;
+      flex-shrink: 0;
+      cursor: grab;
+    }
     .header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 10px 8px 12px;
+      padding: 6px 10px 8px 12px;
       border-bottom: 1px solid #19202e;
       flex-shrink: 0;
     }
@@ -287,6 +292,7 @@
 </head>
 <body>
   <div class="app" id="app">
+    <div class="drag-strip" id="dragStrip" title="Drag window"></div>
     <div class="header">
       <span class="brand"><span class="dot"></span>TABS</span>
       <span class="header-right">
@@ -301,7 +307,7 @@
     <div class="list" id="list"></div>
     <button class="new-tab" id="newTabBtn" type="button">+ New Tab (t)</button>
     <div class="footer">
-      <span><kbd>j/k</kbd> nav · <kbd>J/K</kbd> move · <kbd>p</kbd> pin · <kbd>x</kbd> close</span>
+      <span><kbd>j/k</kbd> · <kbd>J/K</kbd> · <kbd>p</kbd> pin · <kbd>x</kbd> del</span>
       <span><kbd>^L</kbd> page</span>
     </div>
   </div>
@@ -314,6 +320,10 @@
       const filterWrap = document.getElementById("filterWrap");
       const filterInput = document.getElementById("filterInput");
       const newTabBtn = document.getElementById("newTabBtn");
+      const dragStrip = document.getElementById("dragStrip");
+      dragStrip.addEventListener("mousedown", (e) => {
+        if (e.button === 0) ipcSend({ type: "drag_window" });
+      });
       const settingsBtn = document.getElementById("settingsBtn");
       settingsBtn.addEventListener("click", () => {
         ipcSend({ type: "open_settings" });
