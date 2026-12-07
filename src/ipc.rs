@@ -204,6 +204,18 @@ pub fn normalize_target_with_engine(raw: &str, search_engine: &str, home_url: &s
         return trimmed.to_string();
     }
 
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with('/') {
+        let expanded = if trimmed == "~" {
+            std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+            format!("{home}/{rest}")
+        } else {
+            trimmed.to_string()
+        };
+        return format!("file://{expanded}");
+    }
+
     let has_whitespace = trimmed.chars().any(char::is_whitespace);
     let is_localhost = trimmed == "localhost"
         || trimmed.starts_with("localhost:")

@@ -458,8 +458,16 @@
           border: none;
           outline: none;
           color: #f9fafb;
+          caret-color: #34d399;
           font: inherit;
           padding: 0;
+        }
+        .cmd-input[data-vim-mode="NORMAL"] {
+          caret-color: transparent;
+        }
+        .cmd-input[data-vim-mode="NORMAL"]::selection {
+          background: #34d399;
+          color: #090c12;
         }
         .toast {
           display: none;
@@ -833,15 +841,113 @@
       }
     });
 
+    let cmdVimMode = "INSERT";
+    let cmdPending = "";
+
+    const syncCmdBlock = (pos) => {
+      const clamped = Math.max(0, Math.min(cmdInput.value.length, pos));
+      if (cmdVimMode === "NORMAL") {
+        if (clamped < cmdInput.value.length) cmdInput.setSelectionRange(clamped, clamped + 1);
+        else if (clamped > 0) cmdInput.setSelectionRange(clamped - 1, clamped);
+        else cmdInput.setSelectionRange(clamped, clamped);
+      } else {
+        cmdInput.setSelectionRange(clamped, clamped);
+      }
+    };
+
+    const setCmdVimMode = (next) => {
+      cmdVimMode = next;
+      cmdPending = "";
+      cmdInput.dataset.vimMode = next;
+      syncCmdBlock(cmdInput.selectionStart || 0);
+    };
+
+    cmdInput.addEventListener("focus", () => setCmdVimMode("INSERT"));
+
     cmdInput.addEventListener("keydown", (e) => {
       e.stopImmediatePropagation();
+
+      if (cmdVimMode === "NORMAL") {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const key = e.key;
+        if (key === "Shift") return;
+        e.preventDefault();
+        const val = cmdInput.value;
+        const pos = cmdInput.selectionStart || 0;
+
+        if (cmdPending === "d" && key === "d") {
+          cmdPending = "";
+          cmdInput.value = "";
+          syncCmdBlock(0);
+          return;
+        }
+        cmdPending = "";
+        if (key === "d") { cmdPending = "d"; return; }
+
+        switch (key) {
+          case "i": setCmdVimMode("INSERT"); syncCmdBlock(pos); return;
+          case "a": setCmdVimMode("INSERT"); syncCmdBlock(pos + 1); return;
+          case "I": setCmdVimMode("INSERT"); syncCmdBlock(0); return;
+          case "A": setCmdVimMode("INSERT"); syncCmdBlock(val.length); return;
+          case "h": case "ArrowLeft": syncCmdBlock(pos - 1); return;
+          case "l": case "ArrowRight": syncCmdBlock(pos + 1); return;
+          case "w": {
+            const m = val.slice(pos).match(/^\S*\s+/);
+            syncCmdBlock(m ? pos + m[0].length : val.length);
+            return;
+          }
+          case "b": {
+            const m = val.slice(0, pos).match(/\S+\s*$/);
+            syncCmdBlock(m ? pos - m[0].length : 0);
+            return;
+          }
+          case "0": case "^": syncCmdBlock(0); return;
+          case "$": syncCmdBlock(val.length); return;
+          case "x":
+            if (pos < val.length) {
+              cmdInput.value = val.slice(0, pos) + val.slice(pos + 1);
+              syncCmdBlock(pos);
+            }
+            return;
+          case "D":
+            cmdInput.value = val.slice(0, pos);
+            syncCmdBlock(pos);
+            return;
+          case "Enter":
+            if (state.mode === MODES.FIND) {
+              const q = cmdInput.value;
+              closePromptBar();
+              if (q) {
+                runFind(q, true);
+                if (state.find.ranges.length === 0) showToast(`Pattern not found: ${q}`, 2200, true);
+              }
+            } else {
+              executeCommand(cmdInput.value);
+            }
+            return;
+          case "Escape":
+          case "q":
+            if (state.mode === MODES.FIND) {
+              clearFindHighlights();
+              state.find.query = "";
+            }
+            closePromptBar();
+            return;
+        }
+        return;
+      }
+
       if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
         e.preventDefault();
-        if (state.mode === MODES.FIND) {
-          clearFindHighlights();
-          state.find.query = "";
+        if (cmdInput.value.trim().length > 0) {
+          setCmdVimMode("NORMAL");
+        } else {
+          if (state.mode === MODES.FIND) {
+            clearFindHighlights();
+            state.find.query = "";
+          }
+          closePromptBar();
         }
-        closePromptBar();
         return;
       }
       if (e.key === "Enter") {

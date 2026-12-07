@@ -152,6 +152,15 @@
     }
     .text-input:focus {
       border-color: #34d399;
+      caret-color: #34d399;
+    }
+    .text-input[data-vim-mode="NORMAL"] {
+      border-color: #38bdf8;
+      caret-color: transparent;
+    }
+    .text-input[data-vim-mode="NORMAL"]::selection {
+      background: #34d399;
+      color: #090c12;
     }
     .stats-grid {
       display: grid;
@@ -836,22 +845,113 @@
         });
       });
 
+      let homeVimMode = "INSERT";
+      let homePending = "";
+
+      function syncHomeBlockCursor(pos) {
+        const clamped = Math.max(0, Math.min(homeInput.value.length, pos));
+        if (homeVimMode === "NORMAL") {
+          if (clamped < homeInput.value.length) homeInput.setSelectionRange(clamped, clamped + 1);
+          else if (clamped > 0) homeInput.setSelectionRange(clamped - 1, clamped);
+          else homeInput.setSelectionRange(clamped, clamped);
+        } else {
+          homeInput.setSelectionRange(clamped, clamped);
+        }
+      }
+
+      function setHomeVimMode(next) {
+        homeVimMode = next;
+        homePending = "";
+        homeInput.dataset.vimMode = next;
+        syncHomeBlockCursor(homeInput.selectionStart || 0);
+      }
+
+      homeInput.addEventListener("focus", () => {
+        state.editing = true;
+        setHomeVimMode("INSERT");
+      });
+
       homeInput.addEventListener("keydown", (e) => {
         e.stopImmediatePropagation();
-        if (e.key === "Escape") {
-          e.preventDefault();
-          state.editing = false;
-          homeInput.blur();
-          render();
+        if (homeVimMode === "INSERT") {
+          if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+            e.preventDefault();
+            setHomeVimMode("NORMAL");
+            return;
+          }
+          if (e.key === "Enter") {
+            e.preventDefault();
+            state.editing = false;
+            state.config.home_url = homeInput.value.trim() || "https://duckduckgo.com";
+            homeInput.blur();
+            render();
+            saveConfig();
+          }
           return;
         }
-        if (e.key === "Enter") {
-          e.preventDefault();
-          state.editing = false;
-          state.config.home_url = homeInput.value.trim() || "https://duckduckgo.com";
-          homeInput.blur();
-          render();
-          saveConfig();
+
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const key = e.key;
+        if (key === "Shift") return;
+        e.preventDefault();
+
+        const val = homeInput.value;
+        const pos = homeInput.selectionStart || 0;
+
+        if (homePending === "d" && key === "d") {
+          homePending = "";
+          homeInput.value = "";
+          syncHomeBlockCursor(0);
+          return;
+        }
+        homePending = "";
+        if (key === "d") {
+          homePending = "d";
+          return;
+        }
+
+        switch (key) {
+          case "i": setHomeVimMode("INSERT"); syncHomeBlockCursor(pos); break;
+          case "a": setHomeVimMode("INSERT"); syncHomeBlockCursor(pos + 1); break;
+          case "I": setHomeVimMode("INSERT"); syncHomeBlockCursor(0); break;
+          case "A": setHomeVimMode("INSERT"); syncHomeBlockCursor(val.length); break;
+          case "h": case "ArrowLeft": syncHomeBlockCursor(pos - 1); break;
+          case "l": case "ArrowRight": syncHomeBlockCursor(pos + 1); break;
+          case "w": {
+            const m = val.slice(pos).match(/^\S*\s+/);
+            syncHomeBlockCursor(m ? pos + m[0].length : val.length);
+            break;
+          }
+          case "b": {
+            const m = val.slice(0, pos).match(/\S+\s*$/);
+            syncHomeBlockCursor(m ? pos - m[0].length : 0);
+            break;
+          }
+          case "0": case "^": syncHomeBlockCursor(0); break;
+          case "$": syncHomeBlockCursor(val.length); break;
+          case "x":
+            if (pos < val.length) {
+              homeInput.value = val.slice(0, pos) + val.slice(pos + 1);
+              syncHomeBlockCursor(pos);
+            }
+            break;
+          case "D":
+            homeInput.value = val.slice(0, pos);
+            syncHomeBlockCursor(pos);
+            break;
+          case "Enter":
+            state.editing = false;
+            state.config.home_url = homeInput.value.trim() || "https://duckduckgo.com";
+            homeInput.blur();
+            render();
+            saveConfig();
+            break;
+          case "Escape":
+          case "q":
+            state.editing = false;
+            homeInput.blur();
+            render();
+            break;
         }
       });
 

@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Files — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #090c12;
+      color: #e5e7eb;
+      overflow: hidden;
+    }
+    .page {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 18px 24px 36px 24px;
+      gap: 12px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #1b2333;
+      padding-bottom: 10px;
+      gap: 12px;
+    }
+    .path-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #34d399;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .meta-right {
+      font-size: 11px;
+      color: #64748b;
+      flex-shrink: 0;
+    }
+    .filter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 7px;
+    }
+    .filter-wrap.active { border-color: #34d399; }
+    .filter-prefix { color: #38bdf8; font-weight: 700; }
+    .filter-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #f9fafb;
+      font: inherit;
+      font-size: 12px;
+    }
+    .list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 12px;
+      background: #0f141f;
+      border: 1px solid #182030;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .row:hover { background: #131926; }
+    .row.selected {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.14);
+    }
+    .row-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      min-width: 48px;
+      text-align: center;
+      flex-shrink: 0;
+      background: #182233;
+      color: #93c5fd;
+    }
+    .badge-dir {
+      background: #1c2538;
+      color: #fbbf24;
+      border: 1px solid rgba(251, 191, 36, 0.3);
+    }
+    .badge-img {
+      background: #064e3b;
+      color: #34d399;
+    }
+    .name {
+      font-size: 12px;
+      color: #f3f4f6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row-dir .name {
+      font-weight: 700;
+      color: #fde68a;
+    }
+    .size {
+      font-size: 11px;
+      color: #64748b;
+      flex-shrink: 0;
+    }
+    .empty {
+      padding: 30px;
+      text-align: center;
+      color: #64748b;
+      font-size: 12px;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+      border-top: 1px solid #1b2333;
+      padding-top: 8px;
+    }
+    .footer kbd { color: #34d399; font-weight: 700; font-family: inherit; }
+    .footer-keys { display: flex; gap: 12px; flex-wrap: wrap; }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .topbar,
+    html[data-theme="light"] .footer { border-color: #e2e8f0; }
+    html[data-theme="light"] .path-title,
+    html[data-theme="light"] .footer kbd { color: #059669; }
+    html[data-theme="light"] .row,
+    html[data-theme="light"] .filter-wrap { background: #ffffff; border-color: #cbd5e1; }
+    html[data-theme="light"] .row.selected { background: rgba(5, 150, 105, 0.12); border-color: #059669; }
+    html[data-theme="light"] .name { color: #0f172a; }
+    html[data-theme="light"] .row-dir .name { color: #92400e; }
+    html[data-theme="light"] .filter-input { color: #0f172a; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <div class="path-title" id="dirTitle"></div>
+      <div class="meta-right" id="metaRight"></div>
+    </div>
+    <div class="filter-wrap" id="filterWrap">
+      <span class="filter-prefix">/</span>
+      <input class="filter-input" id="filterInput" type="text" placeholder="Press / to filter files in this folder..." spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="list" id="list"></div>
+    <div class="footer">
+      <div class="footer-keys">
+        <span><kbd>j/k</kbd> move</span>
+        <span><kbd>l/Enter</kbd> open</span>
+        <span><kbd>h</kbd> up</span>
+        <span><kbd>o</kbd> new tab</span>
+        <span><kbd>O</kbd> open in macOS</span>
+        <span><kbd>r</kbd> Finder</span>
+        <span><kbd>y</kbd> copy path</span>
+        <span><kbd>.</kbd> hidden</span>
+        <span><kbd>/</kbd> filter</span>
+      </div>
+      <span id="countLabel">0 items</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+      const DIR_PATH = __VIM_DIR_PATH__;
+      const PARENT_PATH = __VIM_PARENT_PATH__;
+      const ALL_ENTRIES = __VIM_DIR_ENTRIES__;
+
+      const dirTitle = document.getElementById("dirTitle");
+      const metaRight = document.getElementById("metaRight");
+      const filterWrap = document.getElementById("filterWrap");
+      const filterInput = document.getElementById("filterInput");
+      const listEl = document.getElementById("list");
+      const countLabel = document.getElementById("countLabel");
+
+      const state = {
+        showHidden: false,
+        searching: false,
+        cursor: 0,
+        visible: [],
+        pendingG: false,
+        pendingTimer: null,
+      };
+
+      const IMG_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
+          }
+        } catch (_) {}
+      }
+
+      function computeVisible() {
+        const q = filterInput.value.trim().toLowerCase();
+        state.visible = ALL_ENTRIES.filter((e) => {
+          if (!state.showHidden && e.hidden) return false;
+          if (q && !e.name.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        if (state.cursor >= state.visible.length) {
+          state.cursor = Math.max(0, state.visible.length - 1);
+        }
+      }
+
+      function render() {
+        computeVisible();
+        dirTitle.textContent = DIR_PATH;
+        metaRight.textContent = state.showHidden ? "showing hidden" : "hidden off (.)";
+        countLabel.textContent = `${state.visible.length} items`;
+        filterWrap.classList.toggle("active", state.searching);
+        listEl.innerHTML = "";
+
+        if (state.visible.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Empty folder (press h to go up or . to toggle hidden files)";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        state.visible.forEach((item, idx) => {
+          const row = document.createElement("div");
+          row.className = `row${item.is_dir ? " row-dir" : ""}${idx === state.cursor ? " selected" : ""}`;
+
+          const left = document.createElement("div");
+          left.className = "row-left";
+          const badge = document.createElement("span");
+          if (item.is_dir) {
+            badge.className = "badge badge-dir";
+            badge.textContent = "▸ DIR";
+          } else if (IMG_EXTS.has(item.ext)) {
+            badge.className = "badge badge-img";
+            badge.textContent = item.ext.toUpperCase();
+          } else {
+            badge.className = "badge";
+            badge.textContent = (item.ext || "FILE").toUpperCase().slice(0, 6);
+          }
+
+          const name = document.createElement("span");
+          name.className = "name";
+          name.textContent = item.is_dir ? `${item.name}/` : item.name;
+          left.appendChild(badge);
+          left.appendChild(name);
+
+          const size = document.createElement("span");
+          size.className = "size";
+          size.textContent = item.size_label;
+
+          row.appendChild(left);
+          row.appendChild(size);
+          row.addEventListener("click", () => {
+            state.cursor = idx;
+            render();
+          });
+          row.addEventListener("dblclick", () => openItem(item, false));
+          frag.appendChild(row);
+        });
+        listEl.appendChild(frag);
+        const active = listEl.children[state.cursor];
+        if (active) active.scrollIntoView({ block: "nearest" });
+      }
+
+      function openItem(item, newTab) {
+        if (!item) return;
+        const url = `file://${item.path}`;
+        if (newTab) {
+          ipcSend({ type: "new_tab", url, open_cmd: false });
+        } else {
+          ipcSend({ type: "navigate", url });
+        }
+      }
+
+      filterInput.addEventListener("focus", () => { state.searching = true; render(); });
+      filterInput.addEventListener("blur", () => { state.searching = false; render(); });
+      filterInput.addEventListener("input", () => { state.cursor = 0; render(); });
+      filterInput.addEventListener("keydown", (e) => {
+        e.stopImmediatePropagation();
+        if (e.key === "Escape" || e.key === "Enter") {
+          e.preventDefault();
+          filterInput.blur();
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (state.searching) return;
+
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            ipcSend({ type: "focus_sidebar" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
+          return;
+        }
+        if (e.altKey) return;
+
+        const key = e.key;
+        const cur = state.visible[state.cursor];
+
+        if (state.pendingG) {
+          state.pendingG = false;
+          clearTimeout(state.pendingTimer);
+          if (key === "g") {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            state.cursor = 0;
+            render();
+            return;
+          }
+        }
+
+        switch (key) {
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (state.visible.length > 0) {
+              state.cursor = (state.cursor + 1) % state.visible.length;
+              render();
+            }
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (state.visible.length > 0) {
+              state.cursor = (state.cursor - 1 + state.visible.length) % state.visible.length;
+              render();
+            }
+            break;
+          case "g":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            state.pendingG = true;
+            state.pendingTimer = setTimeout(() => { state.pendingG = false; }, 800);
+            break;
+          case "G":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (state.visible.length > 0) {
+              state.cursor = state.visible.length - 1;
+              render();
+            }
+            break;
+          case "l":
+          case "ArrowRight":
+          case "Enter":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openItem(cur, e.shiftKey);
+            break;
+          case "o":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openItem(cur, true);
+            break;
+          case "O":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (cur) ipcSend({ type: "open_downloaded_file", path: cur.path });
+            break;
+          case "h":
+          case "ArrowLeft":
+          case "Backspace":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (PARENT_PATH) ipcSend({ type: "navigate", url: `file://${PARENT_PATH}` });
+            break;
+          case "r":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (cur) ipcSend({ type: "reveal_downloaded_file", path: cur.path });
+            break;
+          case "y":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (cur) ipcSend({ type: "copy_text", text: cur.path });
+            break;
+          case ".":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            state.showHidden = !state.showHidden;
+            state.cursor = 0;
+            render();
+            break;
+          case "/":
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            filterInput.focus();
+            filterInput.select();
+            break;
+          case "Escape":
+            if (filterInput.value) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              filterInput.value = "";
+              state.cursor = 0;
+              render();
+            }
+            break;
+        }
+      }, true);
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+      };
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 mod downloads;
+mod files;
 mod ipc;
 mod metrics;
 mod otp;
@@ -558,33 +559,27 @@ fn main() -> wry::Result<()> {
                         &store.data.config.search_engine,
                         &store.data.config.home_url,
                     );
-                    if let Some(wv) = tab_manager.active_webview() {
-                        if let Some(file_path) = target.strip_prefix("file://") {
-                            match std::fs::read_to_string(file_path) {
-                                Ok(html) => {
+                    if let Some(local_path) = files::resolve_local_path(&target) {
+                        match files::build_local_view(&local_path, tab_manager.session_token()) {
+                            Ok(files::LocalView::Html { title, html }) => {
+                                if let Some(wv) = tab_manager.active_webview() {
                                     if let Err(err) = wv.load_html(&html) {
-                                        eprintln!("failed to load local html {file_path}: {err}");
+                                        eprintln!("failed to load local view: {err}");
                                     } else {
-                                        tab_manager.update_meta(
-                                            &window,
-                                            tab_id,
-                                            std::path::Path::new(file_path)
-                                                .file_name()
-                                                .and_then(|s| s.to_str())
-                                                .unwrap_or("Local File")
-                                                .to_string(),
-                                            target,
-                                        );
+                                        tab_manager.update_meta(&window, tab_id, title, target);
                                     }
                                 }
-                                Err(err) => {
-                                    tab_manager.toast_active(
-                                        &format!("Cannot open file: {err}"),
-                                        true,
-                                    );
-                                }
                             }
-                        } else if let Err(err) = wv.load_url(&target) {
+                            Ok(files::LocalView::OpenExternal(path_s)) => {
+                                downloads::open_file(&path_s);
+                                tab_manager.toast_active(&format!("Opened externally: {path_s}"), false);
+                            }
+                            Err(err) => {
+                                tab_manager.toast_active(&format!("Cannot open: {err}"), true);
+                            }
+                        }
+                    } else if let Some(wv) = tab_manager.active_webview() {
+                        if let Err(err) = wv.load_url(&target) {
                             eprintln!("failed to navigate to {target}: {err}");
                         }
                     }

@@ -3,10 +3,10 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/juninhopo/vim-browser/releases/latest";
+const LATEST_RELEASE_WEB: &str = "https://github.com/juninhopo/vim-browser/releases/latest";
 const MAX_ARCHIVE_BYTES: u64 = 120 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -16,20 +16,6 @@ pub struct UpdateInfo {
     pub update_available: bool,
     pub download_url: Option<String>,
     pub release_url: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct GhRelease {
-    tag_name: String,
-    html_url: String,
-    #[serde(default)]
-    assets: Vec<GhAsset>,
 }
 
 fn parse_semver(s: &str) -> (u64, u64, u64) {
@@ -49,34 +35,44 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     parse_semver(latest) > parse_semver(current)
 }
 
+/// Checks the latest release via GitHub's web redirect (`releases/latest -> releases/tag/vX.Y.Z`)
+/// instead of `api.github.com`, avoiding GitHub's 60 req/hour unauthenticated API rate limit (403).
 pub fn check_for_updates() -> Result<UpdateInfo, String> {
-    let resp = ureq::get(LATEST_RELEASE_API)
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+
+    let resp = agent
+        .head(LATEST_RELEASE_WEB)
         .header("User-Agent", format!("vim-browser/{CURRENT_VERSION}"))
-        .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub check failed: {e}"))?;
 
-    let body = resp
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("read failed: {e}"))?;
-    let release: GhRelease =
-        serde_json::from_str(&body).map_err(|e| format!("invalid release JSON: {e}"))?;
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| format!("no release redirect found (HTTP {})", resp.status()))?
+        .to_string();
 
-    let arch = std::env::consts::ARCH; // "aarch64" or "x86_64"
-    let arch_alias = if arch == "aarch64" { "arm64" } else { arch };
+    let tag = location
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty() && *s != "releases")
+        .ok_or_else(|| format!("could not parse release tag from {location}"))?;
 
-    let download_url = release
-        .assets
-        .iter()
-        .find(|a| {
-            a.name.ends_with(".tar.gz")
-                && (a.name.contains(arch_alias) || a.name.contains(arch))
-        })
-        .or_else(|| release.assets.iter().find(|a| a.name.ends_with(".tar.gz")))
-        .map(|a| a.browser_download_url.clone());
+    let latest = tag.trim_start_matches('v').to_string();
+    let arch = if std::env::consts::ARCH == "aarch64" {
+        "arm64"
+    } else {
+        std::env::consts::ARCH
+    };
+    let download_url = Some(format!(
+        "https://github.com/juninhopo/vim-browser/releases/download/{tag}/VimBrowser-macos-{arch}.tar.gz"
+    ));
 
-    let latest = release.tag_name.trim_start_matches('v').to_string();
     let update_available = is_newer(&latest, CURRENT_VERSION);
 
     Ok(UpdateInfo {
@@ -84,7 +80,7 @@ pub fn check_for_updates() -> Result<UpdateInfo, String> {
         latest,
         update_available,
         download_url,
-        release_url: release.html_url,
+        release_url: location,
     })
 }
 

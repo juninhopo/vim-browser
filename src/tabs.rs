@@ -208,6 +208,10 @@ impl TabManager {
         self.tabs.is_empty()
     }
 
+    pub fn session_token(&self) -> &str {
+        &self.session_token
+    }
+
     pub fn active_webview(&self) -> Option<&WebView> {
         self.tabs.get(self.active).map(|t| &t.webview)
     }
@@ -314,8 +318,10 @@ impl TabManager {
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS);
 
-        if let Some(file_path) = target.strip_prefix("file://") {
-            if let Ok(html) = std::fs::read_to_string(file_path) {
+        if let Some(local_path) = crate::files::resolve_local_path(&target) {
+            if let Ok(crate::files::LocalView::Html { html, .. }) =
+                crate::files::build_local_view(&local_path, &self.session_token)
+            {
                 builder = builder.with_html(html);
             } else {
                 builder = builder.with_url(&target);
