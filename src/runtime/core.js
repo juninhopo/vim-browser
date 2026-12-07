@@ -113,6 +113,20 @@
     });
   } catch (_) {}
 
+  // When running inside an adopted OAuth popup tab (window.opener !== null),
+  // intercept window.close() so the popup tab closes itself automatically after login.
+  if (window.opener) {
+    try {
+      const origClose = window.close.bind(window);
+      window.close = function () {
+        ipcSend({ type: "close_tab" });
+        try {
+          origClose();
+        } catch (_) {}
+      };
+    } catch (_) {}
+  }
+
   // Track closed Shadow DOM roots created by page scripts (cookie modals, widgets, etc.)
   // so hints (`f`, `yi`, `gP`) can click buttons even inside closed Shadow DOMs.
   const trackedShadowRoots = new WeakMap();
@@ -126,21 +140,6 @@
       }
       return root;
     };
-  }
-
-  const trustedPolicy = (() => {
-    try {
-      if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
-        return window.trustedTypes.createPolicy("vim-browser-hud", {
-          createHTML: (s) => s,
-        });
-      }
-    } catch (_) {}
-    return null;
-  })();
-
-  function setHtmlSafe(el, html) {
-    el.innerHTML = trustedPolicy ? trustedPolicy.createHTML(html) : html;
   }
 
   let hud = null;

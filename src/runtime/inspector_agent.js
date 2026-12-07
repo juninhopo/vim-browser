@@ -197,8 +197,8 @@
     host.style.cssText =
       "all: initial; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
-    const hlHtml = `
-      <style>
+    const hlStyle = document.createElement("style");
+    hlStyle.textContent = `
         .hl-box {
           display: none;
           position: fixed;
@@ -223,21 +223,18 @@
           pointer-events: none;
           box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
         }
-      </style>
-      <div class="hl-box" id="box"></div>
-      <div class="hl-tag" id="tag"></div>
     `;
-    try {
-      const p =
-        window.trustedTypes && typeof window.trustedTypes.createPolicy === "function"
-          ? window.trustedTypes.createPolicy("vim-browser-hl", { createHTML: (s) => s })
-          : null;
-      shadow.innerHTML = p ? p.createHTML(hlHtml) : hlHtml;
-    } catch (_) {
-      shadow.innerHTML = hlHtml;
-    }
+    const hlBox = document.createElement("div");
+    hlBox.className = "hl-box";
+    hlBox.id = "box";
+    const hlTag = document.createElement("div");
+    hlTag.className = "hl-tag";
+    hlTag.id = "tag";
+    shadow.appendChild(hlStyle);
+    shadow.appendChild(hlBox);
+    shadow.appendChild(hlTag);
     document.documentElement.appendChild(host);
-    hl = { host, box: shadow.getElementById("box"), tag: shadow.getElementById("tag") };
+    hl = { host, box: hlBox, tag: hlTag };
   }
 
   function clearHighlight() {

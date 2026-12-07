@@ -252,6 +252,7 @@ pub enum UserEvent {
         auto_submit: bool,
     },
     CheckExternalDrives,
+    AdoptPopupTab,
 }
 
 fn main() -> wry::Result<()> {
@@ -327,6 +328,7 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::Init) => {
                 setup_macos_edit_menu();
                 set_dock_icon(APP_ICON_PNG);
+                tab_manager.focus_current_pane();
                 let bg_proxy = proxy.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -357,8 +359,17 @@ fn main() -> wry::Result<()> {
             } => {
                 tab_manager.resize_all(&window);
             }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(true),
+                ..
+            } => {
+                tab_manager.focus_current_pane();
+            }
             Event::UserEvent(UserEvent::Toast { message, is_error }) => {
                 tab_manager.toast_active(&message, is_error);
+            }
+            Event::UserEvent(UserEvent::AdoptPopupTab) => {
+                tab_manager.adopt_pending_popups(&window);
             }
             Event::UserEvent(UserEvent::UpdateChecked {
                 res,

@@ -80,6 +80,59 @@ fn round_webview_corners(webview: &WebView, radius: f64) {
 #[cfg(not(target_os = "macos"))]
 fn round_webview_corners(_webview: &WebView, _radius: f64) {}
 
+thread_local! {
+    static PENDING_POPUPS: std::cell::RefCell<Vec<(WebView, String, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_os = "macos")]
+fn adopt_popup_webview(
+    opener: &wry::NewWindowOpener,
+    bounds: Rect,
+) -> Option<(WebView, NewWindowResponse)> {
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use tao::rwh_06::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+    use wry::{WebViewBuilderExtMacos, WebViewExtMacOS};
+
+    struct ParentNsView(NonNull<c_void>);
+    impl HasWindowHandle for ParentNsView {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            let handle = AppKitWindowHandle::new(self.0);
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(handle)) })
+        }
+    }
+
+    let ns_view_ptr: *mut c_void = unsafe {
+        let opener_obj: &AnyObject = &opener.webview;
+        let ns_window: *mut AnyObject = msg_send![opener_obj, window];
+        if ns_window.is_null() {
+            return None;
+        }
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        content_view as *mut c_void
+    };
+    let parent = ParentNsView(NonNull::new(ns_view_ptr)?);
+
+    let wv = WebViewBuilder::new()
+        .with_webview_configuration(opener.target_configuration.clone())
+        .with_user_agent(BROWSER_USER_AGENT)
+        .with_bounds(bounds)
+        .with_visible(true)
+        .build_as_child(&parent)
+        .ok()?;
+
+    round_webview_corners(&wv, WEBVIEW_CORNER_RADIUS);
+    enable_webview_fullscreen(&wv);
+    let resp = NewWindowResponse::Create {
+        webview: Retained::into_super(wv.webview()),
+    };
+    Some((wv, resp))
+}
+
 pub struct Tab {
     pub id: usize,
     pub webview: WebView,
@@ -91,6 +144,8 @@ pub struct Tab {
     pub is_downloads: bool,
     pub is_otp: bool,
     pub is_passwords: bool,
+    pub is_popup: bool,
+    pub popup_opener_id: Option<usize>,
     pub pinned: bool,
     pub playing_audio: bool,
     pub muted: bool,
@@ -321,18 +376,38 @@ impl TabManager {
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
             .with_new_window_req_handler(move |url, features| {
-                // OAuth / Sign-in popups (e.g. accounts.google.com/gsi/select) require a real
-                // window.opener relationship to postMessage the auth token back to the parent tab.
+                // NEVER allow external floating windows. Every new window request becomes an
+                // internal tab inside vim-browser:
+                // - Popups / auth / checkout / blank window.open() flows adopt the opener's
+                //   WKWebViewConfiguration via NewWindowResponse::Create so window.opener +
+                //   postMessage + window.close() work 100% natively inside an internal tab.
+                // - Plain target="_blank" links open as independent internal tabs with their own tab_id.
                 let lower = url.to_lowercase();
-                let is_oauth_popup = features.size.is_some()
-                    || lower.contains("accounts.google.com")
-                    || lower.contains("appleid.apple.com")
+                let needs_opener = features.size.is_some()
+                    || url.is_empty()
+                    || lower == "about:blank"
+                    || lower.contains("oauth")
+                    || lower.contains("signin")
+                    || lower.contains("sign-in")
+                    || lower.contains("login")
+                    || lower.contains("log-in")
+                    || lower.contains("auth")
+                    || lower.contains("sso")
+                    || lower.contains("authorize")
+                    || lower.contains("consent")
+                    || lower.contains("checkout")
                     || lower.contains("/gsi/")
-                    || lower.contains("/oauth")
-                    || lower.contains("login.microsoftonline.com");
+                    || lower.contains("accounts.")
+                    || lower.contains("appleid.")
+                    || lower.contains("popup");
 
-                if is_oauth_popup {
-                    return NewWindowResponse::Allow;
+                #[cfg(target_os = "macos")]
+                if needs_opener {
+                    if let Some((wv, resp)) = adopt_popup_webview(&features.opener, bounds) {
+                        PENDING_POPUPS.with(|q| q.borrow_mut().push((wv, url.clone(), id)));
+                        let _ = popup_proxy.send_event(UserEvent::AdoptPopupTab);
+                        return resp;
+                    }
                 }
 
                 if url.starts_with("http://") || url.starts_with("https://") {
@@ -426,6 +501,8 @@ impl TabManager {
                 is_downloads: false,
                 is_otp: false,
                 is_passwords: false,
+            is_popup: false,
+            popup_opener_id: None,
                 pinned,
                 playing_audio: false,
                 muted: false,
@@ -449,6 +526,57 @@ impl TabManager {
         self.broadcast_tabs();
         self.sync_inspector_focus();
         Ok(())
+    }
+
+    pub fn adopt_pending_popups(&mut self, window: &Window) {
+        let items: Vec<(WebView, String, usize)> =
+            PENDING_POPUPS.with(|q| q.borrow_mut().drain(..).collect());
+        if items.is_empty() {
+            return;
+        }
+        let bounds = self.page_rect(window);
+        for (webview, url, opener_id) in items {
+            if let Some(prev) = self.tabs.get(self.active) {
+                let _ = prev.webview.set_visible(false);
+            }
+            let _ = webview.set_bounds(bounds);
+            let _ = webview.zoom(self.ui_zoom);
+            self.apply_theme_to_webview(&webview);
+            let _ = webview.set_visible(true);
+            let _ = webview.focus();
+
+            let id = self.next_id;
+            self.next_id += 1;
+            let insert_idx = self.tabs.len();
+            self.tabs.push(Tab {
+                id,
+                webview,
+                title: if url.trim().is_empty() {
+                    "Sign in".to_string()
+                } else {
+                    url.clone()
+                },
+                url,
+                open_cmd_on_load: false,
+                is_dashboard: false,
+                is_settings: false,
+                is_downloads: false,
+                is_otp: false,
+                is_passwords: false,
+                is_popup: true,
+                popup_opener_id: Some(opener_id),
+                pinned: false,
+                playing_audio: false,
+                muted: false,
+                zoom: self.ui_zoom,
+            });
+            self.active = insert_idx;
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+        }
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        self.sync_inspector_focus();
     }
 
     pub fn restore_session(
@@ -477,7 +605,10 @@ impl TabManager {
                 }
             }
         }
-        self.switch_to(window, target_active);
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            let _ = tab.webview.set_visible(idx == target_active);
+        }
+        self.active = target_active;
         if let Some(wv) = self.active_webview() {
             let _ = wv.focus();
         }
@@ -491,7 +622,7 @@ impl TabManager {
         let mut saved_active = 0usize;
 
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp || tab.is_passwords {
+            if tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp || tab.is_passwords || tab.is_popup {
                 continue;
             }
             if !tab.url.starts_with("http://") && !tab.url.starts_with("https://") {
@@ -901,7 +1032,16 @@ impl TabManager {
     }
 
     pub fn update_meta(&mut self, window: &Window, tab_id: usize, title: String, url: String) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+        let target_id = if let Some(active) = self.tabs.get(self.active) {
+            if active.is_popup && active.popup_opener_id == Some(tab_id) {
+                active.id
+            } else {
+                tab_id
+            }
+        } else {
+            tab_id
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == target_id) {
             tab.title = if title.trim().is_empty() {
                 url.clone()
             } else {
@@ -931,6 +1071,16 @@ impl TabManager {
         self.apply_theme_to_webview(&self.inspector);
         for tab in &self.tabs {
             self.apply_theme_to_webview(&tab.webview);
+        }
+    }
+
+    pub fn focus_current_pane(&self) {
+        if self.sidebar_focused && self.sidebar_visible {
+            let _ = self.sidebar.focus();
+        } else if self.inspector_focused && self.inspector_open {
+            let _ = self.inspector.focus();
+        } else if let Some(wv) = self.active_webview() {
+            let _ = wv.focus();
         }
     }
 
@@ -968,6 +1118,11 @@ impl TabManager {
 
         if is_active {
             self.broadcast_tabs();
+            if !self.sidebar_focused && !self.inspector_focused {
+                if let Some(wv) = self.active_webview() {
+                    let _ = wv.focus();
+                }
+            }
             if self.inspector_open {
                 self.activate_agent_on_active_tab();
             }
@@ -1256,6 +1411,8 @@ impl TabManager {
             is_downloads: false,
             is_otp: false,
             is_passwords: false,
+            is_popup: false,
+            popup_opener_id: None,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1436,6 +1593,8 @@ impl TabManager {
             is_downloads: false,
             is_otp: false,
             is_passwords: false,
+            is_popup: false,
+            popup_opener_id: None,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1553,6 +1712,8 @@ impl TabManager {
             is_downloads: true,
             is_otp: false,
             is_passwords: false,
+            is_popup: false,
+            popup_opener_id: None,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1639,6 +1800,8 @@ impl TabManager {
             is_downloads: false,
             is_otp: true,
             is_passwords: false,
+            is_popup: false,
+            popup_opener_id: None,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1793,6 +1956,8 @@ impl TabManager {
             is_downloads: false,
             is_otp: false,
             is_passwords: true,
+            is_popup: false,
+            popup_opener_id: None,
             pinned: false,
             playing_audio: false,
             muted: false,

@@ -5,13 +5,12 @@
     if (!document.documentElement) return;
 
     const host = document.createElement("vim-browser-hud");
-    host.setAttribute("popover", "manual");
     host.style.cssText =
-      "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; border: none; background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none;";
+      "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
 
-    setHtmlSafe(shadow, `
-      <style>
+    const hudStyle = document.createElement("style");
+    hudStyle.textContent = `
         *, *::before, *::after {
           box-sizing: border-box;
           font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
@@ -627,105 +626,206 @@
         .hud-root[data-theme="light"] .help h3,
         .hud-root[data-theme="light"] .picker-title-head,
         .hud-root[data-theme="light"] .tab-count { color: #059669; }
-      </style>
-      <div class="hud-root" id="hudRoot">
-        <div class="hints-layer" id="hintsLayer"></div>
-        <div class="scroll-track" id="scrollTrack">
-          <div class="scroll-thumb" id="scrollThumb"></div>
-        </div>
-        <div class="dl-card" id="dlCard" title="Open Downloads (gd)">
-          <div class="dl-top">
-            <div class="dl-icon" id="dlIcon">↓</div>
-            <div class="dl-meta">
-              <div class="dl-title" id="dlTitle">Downloading...</div>
-              <div class="dl-sub" id="dlSub">Saving to ~/Downloads · gd to view</div>
-            </div>
-          </div>
-          <div class="dl-bar"><div class="dl-bar-fill"></div></div>
-        </div>
-        <div class="picker-wrap" id="pickerWrap">
-          <div class="picker-box">
-            <div class="picker-head">
-              <span class="picker-title-head" id="pickerTitle">BOOKMARKS</span>
-              <span class="picker-count" id="pickerCount">0 items</span>
-            </div>
-            <div class="picker-input-wrap" id="pickerInputWrap">
-              <span class="picker-prefix" id="pickerPrefix">/</span>
-              <input class="picker-input" id="pickerInput" type="text" spellcheck="false" autocomplete="off" />
-            </div>
-            <div class="picker-list" id="pickerList"></div>
-            <div class="picker-foot">
-              <span><kbd>j/k</kbd> move · <kbd>l/Enter</kbd> open · <kbd>h</kbd> back · <kbd>o</kbd> new tab · <kbd>dd</kbd> del</span>
-              <span><kbd>/</kbd> dir · <kbd>S</kbd> all · <kbd>q/Esc</kbd> close</span>
-            </div>
-          </div>
-        </div>
-        <div class="help" id="help">
-          <div class="help-head">
-            <h3>VIM-BROWSER — KEYBINDINGS</h3>
-            <span class="help-hint">/ search · Esc close</span>
-          </div>
-          <div class="help-body" id="helpBody">
-            <table id="helpTable">
-              <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
-              <tr><td>yi / si / I / yI</td><td>Copy / save / open image / copy image URL</td></tr>
-              <tr><td>gd / :downloads</td><td>Open Downloads manager (~/Downloads)</td></tr>
-              <tr><td>g1 / Ctrl+1 / :1p</td><td>1Password autofill modal (Enter fill · Shift+Enter login)</td></tr>
-              <tr><td>gl / Ctrl+3 / g3</td><td>Passwords quick-fill modal / open Passwords Vault (:pass)</td></tr>
-              <tr><td>go / Ctrl+2</td><td>2FA Quick-Fill side modal (Enter fill · Shift+Enter submit)</td></tr>
-              <tr><td>g2 / gq / :otp</td><td>Open OTP Vault / scan QR code on page to add 2FA</td></tr>
-              <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
-              <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
-              <tr><td>Ctrl-j / Ctrl-k</td><td>Focus bottom Inspector / back up to page</td></tr>
-              <tr><td>Ctrl-b / :sb</td><td>Toggle left tab sidebar</td></tr>
-              <tr><td>&lt; / &gt; / =</td><td>Resize sidebar or Inspector (shrink / grow / reset)</td></tr>
-              <tr><td>gm / :stats</td><td>Open System Monitor (RAM/CPU per tab)</td></tr>
-              <tr><td>g, / Cmd+, / :config</td><td>Open Settings (search engine, homepage, Chrome import)</td></tr>
-              <tr><td>b / B / gh</td><td>Bookmarks picker / bookmark page / history picker</td></tr>
-              <tr><td>m&lt;k&gt; / '&lt;k&gt; / "&lt;k&gt;</td><td>Set quickmark / jump / jump in new tab</td></tr>
-              <tr><td>:import-chrome</td><td>Import bookmarks from Google Chrome</td></tr>
-              <tr><td>gD / :net / :con</td><td>Open Inspector (or directly Network/Console)</td></tr>
-              <tr><td>gP / :pick</td><td>Inspect any element via hints</td></tr>
-              <tr><td>t / x / X / gp</td><td>New / close / reopen / pin tab (p in sidebar)</td></tr>
-              <tr><td>J / K (gT/gt)</td><td>Prev / next tab (in sidebar: reorder tabs)</td></tr>
-              <tr><td>/  n  N</td><td>Find in page / next / prev match</td></tr>
-              <tr><td>v / V</td><td>Visual mode (h/j/k/l/w/b/$/0/o, y=copy)</td></tr>
-              <tr><td>j / k / h / l</td><td>Scroll (supports count, e.g. 5j)</td></tr>
-              <tr><td>d / u / gg / G</td><td>Half-page down/up / top / bottom</td></tr>
-              <tr><td>zi / zo / zz</td><td>Zoom in / zoom out / reset zoom (also Cmd+/-/0)</td></tr>
-              <tr><td>H / Ctrl-o</td><td>History back (also Cmd+[)</td></tr>
-              <tr><td>L / Ctrl-i</td><td>History forward (also Cmd+])</td></tr>
-              <tr><td>r / o / O / :</td><td>Reload / open / edit URL / command bar</td></tr>
-              <tr><td>Space / ← / →</td><td>Video play/pause / seek ±5s (Shift: ±15s)</td></tr>
-              <tr><td>M / [ / ] / \</td><td>Video mute / speed -0.25x / +0.25x / 1x</td></tr>
-              <tr><td>gv / gV / i</td><td>Video fullscreen / PiP / PASS mode (all keys to site)</td></tr>
-              <tr><td>gi / Esc / ?</td><td>Focus input / NORMAL mode / toggle help</td></tr>
-            </table>
-            <div class="help-empty" id="helpEmpty">No matching keybindings</div>
-          </div>
-          <div class="help-search-wrap">
-            <span class="help-search-prefix">/</span>
-            <input class="help-search" id="helpSearch" type="text" placeholder="Press / to search commands..." spellcheck="false" autocomplete="off" />
-          </div>
-        </div>
-        <div class="dock">
-          <div class="tab-strip" id="tabStrip"></div>
-          <div class="bar">
-            <span class="mode" id="mode" data-mode="NORMAL">NORMAL</span>
-            <span class="tab-count" id="tabCount"></span>
-            <span class="url" id="url"></span>
-            <div class="cmd-wrap" id="cmdWrap">
-              <span class="cmd-prefix" id="cmdPrefix">:</span>
-              <input class="cmd-input" id="cmdInput" type="text" spellcheck="false" autocomplete="off" />
-            </div>
-            <span class="toast" id="toast"></span>
-            <span class="find-count" id="findCount"></span>
-            <span class="keys" id="keys"></span>
-            <span class="scroll" id="scroll">TOP</span>
-          </div>
-        </div>
-      </div>
-    `);
+    `;
+    shadow.appendChild(hudStyle);
+
+    // Build HUD DOM via createElement (zero innerHTML) so strict Trusted Types CSPs
+    // like accounts.google.com / Gmail / Docs can never block the status bar or overlays.
+    const h = (tag, attrs, ...children) => {
+      const node = document.createElement(tag);
+      if (attrs) {
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "class") node.className = v;
+          else if (k === "id") node.id = v;
+          else node.setAttribute(k, v);
+        }
+      }
+      for (const ch of children) {
+        if (ch == null) continue;
+        node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
+      }
+      return node;
+    };
+
+    const helpRows = [
+      ["f / F", "Hint click / open link in new tab"],
+      ["yi / si / I / yI", "Copy / save / open image / copy image URL"],
+      ["gd / :downloads", "Open Downloads manager (~/Downloads)"],
+      ["g1 / Ctrl+1 / :1p", "1Password autofill modal (Enter fill · Shift+Enter login)"],
+      ["gl / Ctrl+3 / g3", "Passwords quick-fill modal / open Passwords Vault (:pass)"],
+      ["go / Ctrl+2", "2FA Quick-Fill side modal (Enter fill · Shift+Enter submit)"],
+      ["g2 / gq / :otp", "Open OTP Vault / scan QR code on page to add 2FA"],
+      ["yl / yy", "Copy link URL / copy current page URL"],
+      ["Ctrl-h / Ctrl-l", "Focus left tab sidebar / back to page"],
+      ["Ctrl-j / Ctrl-k", "Focus bottom Inspector / back up to page"],
+      ["Ctrl-b / :sb", "Toggle left tab sidebar"],
+      ["< / > / =", "Resize sidebar or Inspector (shrink / grow / reset)"],
+      ["gm / :stats", "Open System Monitor (RAM/CPU per tab)"],
+      ["g, / Cmd+, / :config", "Open Settings (search engine, homepage, Chrome import)"],
+      ["b / B / gh", "Bookmarks picker / bookmark page / history picker"],
+      ["m<k> / '<k> / \"<k>", "Set quickmark / jump / jump in new tab"],
+      [":import-chrome", "Import bookmarks from Google Chrome"],
+      ["gD / :net / :con", "Open Inspector (or directly Network/Console)"],
+      ["gP / :pick", "Inspect any element via hints"],
+      ["t / x / X / gp", "New / close / reopen / pin tab (p in sidebar)"],
+      ["J / K (gT/gt)", "Prev / next tab (in sidebar: reorder tabs)"],
+      ["/  n  N", "Find in page / next / prev match"],
+      ["v / V", "Visual mode (h/j/k/l/w/b/$/0/o, y=copy)"],
+      ["j / k / h / l", "Scroll (supports count, e.g. 5j)"],
+      ["d / u / gg / G", "Half-page down/up / top / bottom"],
+      ["zi / zo / zz", "Zoom in / zoom out / reset zoom (also Cmd+/-/0)"],
+      ["H / Ctrl-o", "History back (also Cmd+[)"],
+      ["L / Ctrl-i", "History forward (also Cmd+])"],
+      ["r / o / O / :", "Reload / open / edit URL / command bar"],
+      ["Space / ← / →", "Video play/pause / seek ±5s (Shift: ±15s)"],
+      ["M / [ / ] / \\", "Video mute / speed -0.25x / +0.25x / 1x"],
+      ["gv / gV / i", "Video fullscreen / PiP / PASS mode (all keys to site)"],
+      ["gi / Esc / ?", "Focus input / NORMAL mode / toggle help"],
+    ];
+
+    const hudRoot = h(
+      "div",
+      { class: "hud-root", id: "hudRoot" },
+      h("div", { class: "hints-layer", id: "hintsLayer" }),
+      h(
+        "div",
+        { class: "scroll-track", id: "scrollTrack" },
+        h("div", { class: "scroll-thumb", id: "scrollThumb" })
+      ),
+      h(
+        "div",
+        { class: "dl-card", id: "dlCard", title: "Open Downloads (gd)" },
+        h(
+          "div",
+          { class: "dl-top" },
+          h("div", { class: "dl-icon", id: "dlIcon" }, "↓"),
+          h(
+            "div",
+            { class: "dl-meta" },
+            h("div", { class: "dl-title", id: "dlTitle" }, "Downloading..."),
+            h("div", { class: "dl-sub", id: "dlSub" }, "Saving to ~/Downloads · gd to view")
+          )
+        ),
+        h("div", { class: "dl-bar" }, h("div", { class: "dl-bar-fill" }))
+      ),
+      h(
+        "div",
+        { class: "picker-wrap", id: "pickerWrap" },
+        h(
+          "div",
+          { class: "picker-box" },
+          h(
+            "div",
+            { class: "picker-head" },
+            h("span", { class: "picker-title-head", id: "pickerTitle" }, "BOOKMARKS"),
+            h("span", { class: "picker-count", id: "pickerCount" }, "0 items")
+          ),
+          h(
+            "div",
+            { class: "picker-input-wrap", id: "pickerInputWrap" },
+            h("span", { class: "picker-prefix", id: "pickerPrefix" }, "/"),
+            h("input", {
+              class: "picker-input",
+              id: "pickerInput",
+              type: "text",
+              spellcheck: "false",
+              autocomplete: "off",
+            })
+          ),
+          h("div", { class: "picker-list", id: "pickerList" }),
+          h(
+            "div",
+            { class: "picker-foot" },
+            h(
+              "span",
+              null,
+              h("kbd", null, "j/k"),
+              " move · ",
+              h("kbd", null, "l/Enter"),
+              " open · ",
+              h("kbd", null, "h"),
+              " back · ",
+              h("kbd", null, "o"),
+              " new tab · ",
+              h("kbd", null, "dd"),
+              " del"
+            ),
+            h(
+              "span",
+              null,
+              h("kbd", null, "/"),
+              " dir · ",
+              h("kbd", null, "S"),
+              " all · ",
+              h("kbd", null, "q/Esc"),
+              " close"
+            )
+          )
+        )
+      ),
+      h(
+        "div",
+        { class: "help", id: "help" },
+        h(
+          "div",
+          { class: "help-head" },
+          h("h3", null, "VIM-BROWSER — KEYBINDINGS"),
+          h("span", { class: "help-hint" }, "/ search · Esc close")
+        ),
+        h(
+          "div",
+          { class: "help-body", id: "helpBody" },
+          h(
+            "table",
+            { id: "helpTable" },
+            ...helpRows.map(([k, d]) => h("tr", null, h("td", null, k), h("td", null, d)))
+          ),
+          h("div", { class: "help-empty", id: "helpEmpty" }, "No matching keybindings")
+        ),
+        h(
+          "div",
+          { class: "help-search-wrap" },
+          h("span", { class: "help-search-prefix" }, "/"),
+          h("input", {
+            class: "help-search",
+            id: "helpSearch",
+            type: "text",
+            placeholder: "Press / to search commands...",
+            spellcheck: "false",
+            autocomplete: "off",
+          })
+        )
+      ),
+      h(
+        "div",
+        { class: "dock" },
+        h("div", { class: "tab-strip", id: "tabStrip" }),
+        h(
+          "div",
+          { class: "bar" },
+          h("span", { class: "mode", id: "mode", "data-mode": "NORMAL" }, "NORMAL"),
+          h("span", { class: "tab-count", id: "tabCount" }),
+          h("span", { class: "url", id: "url" }),
+          h(
+            "div",
+            { class: "cmd-wrap", id: "cmdWrap" },
+            h("span", { class: "cmd-prefix", id: "cmdPrefix" }, ":"),
+            h("input", {
+              class: "cmd-input",
+              id: "cmdInput",
+              type: "text",
+              spellcheck: "false",
+              autocomplete: "off",
+            })
+          ),
+          h("span", { class: "toast", id: "toast" }),
+          h("span", { class: "find-count", id: "findCount" }),
+          h("span", { class: "keys", id: "keys" }),
+          h("span", { class: "scroll", id: "scroll" }, "TOP")
+        )
+      )
+    );
+    shadow.appendChild(hudRoot);
 
     const dlCard = shadow.getElementById("dlCard");
     dlCard.addEventListener("click", () => {
@@ -997,9 +1097,6 @@
     });
 
     document.documentElement.appendChild(host);
-    try {
-      if (typeof host.showPopover === "function") host.showPopover();
-    } catch (_) {}
     hud = {
       host,
       rootEl: shadow.getElementById("hudRoot"),
@@ -1207,8 +1304,10 @@
   }
 
   function onReady() {
-    injectSlimScrollbar();
-    mountHud();
+    try {
+      injectSlimScrollbar();
+      mountHud();
+    } catch (_) {}
     syncTitleAndUrl();
     ipcSend({ type: "ready" });
 

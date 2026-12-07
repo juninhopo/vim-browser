@@ -282,12 +282,10 @@
         ipcSend({ type: "new_tab", url: link.href });
         return;
       }
-      // Use a real native macOS NSEvent click on the main window so isTrusted === true
-      // (works on YouTube Skip Ad and anti-bot controls). Inside child popup windows
-      // (window.opener !== null, e.g. Google Sign-In), use el.click() directly so we
-      // don't send coordinates to the parent NSWindow.
+      // Use a real native macOS NSEvent click so isTrusted === true (works on YouTube Skip Ad,
+      // Shadow DOM buttons, OAuth tabs, and anti-bot controls that ignore synthetic el.click()).
       const r = item.rect;
-      if (!window.opener && r && r.width > 0 && r.height > 0) {
+      if (r && r.width > 0 && r.height > 0) {
         const cx = r.left + r.width * 0.5;
         const cy = r.top + r.height * 0.5;
         ipcSend({ type: "native_click", x: cx, y: cy });
@@ -549,7 +547,16 @@
         visibleCount++;
         const matchedPart = item.code.slice(0, typed.length).toUpperCase();
         const restPart = item.code.slice(typed.length).toUpperCase();
-        setHtmlSafe(item.badgeEl, `<span class="hint-matched">${matchedPart}</span>${restPart}`);
+        item.badgeEl.textContent = "";
+        if (matchedPart) {
+          const m = document.createElement("span");
+          m.className = "hint-matched";
+          m.textContent = matchedPart;
+          item.badgeEl.appendChild(m);
+        }
+        if (restPart) {
+          item.badgeEl.appendChild(document.createTextNode(restPart));
+        }
         if (item.code === typed) {
           exactMatch = item;
         }
