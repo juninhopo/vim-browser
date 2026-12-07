@@ -182,6 +182,15 @@ pub enum IpcMessage {
     },
     RemoveHistory { url: String },
     RequestLibrary { kind: String },
+    RequestCmdSuggestions,
+    AgentEvalResult {
+        req_id: u64,
+        ok: bool,
+        value: String,
+    },
+    VoiceToggle,
+    VoiceStop,
+    VoiceCancel,
     ImportChromeBookmarks,
     ImportChrome {
         #[serde(default)]

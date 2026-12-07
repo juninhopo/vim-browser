@@ -167,6 +167,39 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
     }
+    .tabs-bar {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid #1e2738;
+      padding-bottom: 8px;
+    }
+    .stab {
+      appearance: none;
+      border: 1px solid #1e2738;
+      background: #101521;
+      color: #94a3b8;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .stab:hover { color: #e5e7eb; border-color: #334155; }
+    .stab.active {
+      background: rgba(52, 211, 153, 0.14);
+      border-color: #34d399;
+      color: #34d399;
+    }
+    .stab-num { opacity: 0.65; font-size: 10px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    html[data-theme="light"] .tabs-bar { border-bottom-color: #cbd5e1; }
+    html[data-theme="light"] .stab { background: #ffffff; border-color: #cbd5e1; color: #475569; }
+    html[data-theme="light"] .stab.active { background: #ecfdf5; border-color: #059669; color: #059669; }
     .stat-card {
       background: #0f141f;
       border: 1px solid #1e2738;
@@ -362,6 +395,13 @@
       </div>
     </div>
 
+    <div class="tabs-bar" id="tabsBar">
+      <button class="stab active" data-tab="general" type="button"><span class="stab-num">1</span> General</button>
+      <button class="stab" data-tab="security" type="button"><span class="stab-num">2</span> Security &amp; Vaults</button>
+      <button class="stab" data-tab="data" type="button"><span class="stab-num">3</span> Data &amp; App</button>
+    </div>
+
+    <div class="tab-pane active" data-pane="general">
     <div class="section">
       <div class="section-title">General</div>
 
@@ -425,7 +465,55 @@
         </div>
       </div>
     </div>
+    </div>
 
+    <div class="tab-pane" data-pane="security">
+    <div class="section">
+      <div class="section-title">Security, Passwords &amp; Vaults</div>
+
+      <div class="row" data-item="open_passwords">
+        <div class="row-info">
+          <div class="row-label">Passwords Vault (macOS Keychain)</div>
+          <div class="row-desc">Built-in password manager with generator, Chrome/1Password CSV import, local/HD backup &amp; autofill (g3 / gl / Ctrl+3)</div>
+        </div>
+        <div class="control">
+          <span class="pill">Open</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="open_otp">
+        <div class="row-info">
+          <div class="row-label">OTP / 2FA Vault (macOS Keychain)</div>
+          <div class="row-desc">Manage 6-digit TOTP codes, import backups, show QR codes, scan screen QR &amp; local/HD auto-backup (g2 / go / gq)</div>
+        </div>
+        <div class="control">
+          <span class="pill">Open</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="onepassword_info">
+        <div class="row-info">
+          <div class="row-label">1Password Autofill (g1 / Ctrl+1 / :1p)</div>
+          <div class="row-desc">Requires 1Password CLI (brew install --cask 1password-cli) + 1Password → Settings → Developer → Integrate with 1Password CLI</div>
+        </div>
+        <div class="control">
+          <span class="pill" id="opPill">Test / Connect</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="agent_bridge">
+        <div class="row-info">
+          <div class="row-label">AI Agent Bridge (Opt-in Local Control)</div>
+          <div class="row-desc">Allow local AI agents to drive this browser via ~/.config/vim-browser/agent.sock + agent.token (vault tabs always blocked)</div>
+        </div>
+        <div class="control">
+          <span class="pill off" id="agentPill">OFF</span>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <div class="tab-pane" data-pane="data">
     <div class="section">
       <div class="section-title">App &amp; Updates</div>
 
@@ -453,36 +541,6 @@
         </div>
       </div>
 
-      <div class="row" data-item="open_passwords">
-        <div class="row-info">
-          <div class="row-label">Passwords Vault (macOS Keychain)</div>
-          <div class="row-desc">Built-in password manager with generator, Chrome/1Password CSV import &amp; autofill (g3 / gl / Ctrl+3)</div>
-        </div>
-        <div class="control">
-          <span class="pill">Open</span>
-        </div>
-      </div>
-
-      <div class="row" data-item="open_otp">
-        <div class="row-info">
-          <div class="row-label">OTP / 2FA Vault (macOS Keychain)</div>
-          <div class="row-desc">Manage 6-digit TOTP codes, import backups, show QR codes &amp; local/HD auto-backup (g2 / go / gq)</div>
-        </div>
-        <div class="control">
-          <span class="pill">Open</span>
-        </div>
-      </div>
-
-      <div class="row" data-item="onepassword_info">
-        <div class="row-info">
-          <div class="row-label">1Password Autofill (g1 / Ctrl+1 / :1p)</div>
-          <div class="row-desc">Requires 1Password CLI (brew install --cask 1password-cli) + 1Password → Settings → Developer → Integrate with 1Password CLI</div>
-        </div>
-        <div class="control">
-          <span class="pill" id="opPill">Test / Connect</span>
-        </div>
-      </div>
-
       <div class="row" data-item="open_monitor">
         <div class="row-info">
           <div class="row-label">Open System Monitor</div>
@@ -503,9 +561,10 @@
         </div>
       </div>
     </div>
+    </div>
 
     <div class="footer">
-      <span><kbd>j/k</kbd> move · <kbd>Enter</kbd> edit / toggle / run · <kbd>Ctrl+h</kbd> sidebar · <kbd>q</kbd> close</span>
+      <span><kbd>1/2/3</kbd> or <kbd>h/l</kbd> tabs · <kbd>j/k</kbd> move · <kbd>Enter</kbd> edit / toggle · <kbd>Ctrl+h</kbd> sidebar · <kbd>q</kbd> close</span>
       <span>vim-browser://settings</span>
     </div>
   </div>
@@ -556,7 +615,14 @@
         { id: "light", label: "Light", desc: "Crisp light slate surfaces with high-contrast dark ink" },
       ];
 
-      const rows = Array.from(document.querySelectorAll(".row"));
+      const tabButtons = Array.from(document.querySelectorAll(".stab"));
+      const tabPanes = Array.from(document.querySelectorAll(".tab-pane"));
+      const TAB_ORDER = ["general", "security", "data"];
+      const allRows = Array.from(document.querySelectorAll(".row"));
+      const getVisibleRows = () => {
+        const activePane = document.querySelector(`.tab-pane[data-pane="${state.tab}"]`);
+        return activePane ? Array.from(activePane.querySelectorAll(".row")) : [];
+      };
       const banner = document.getElementById("banner");
       const configPathEl = document.getElementById("configPath");
       const statBm = document.getElementById("statBm");
@@ -568,6 +634,7 @@
       const sidebarPill = document.getElementById("sidebarPill");
       const autofocusPill = document.getElementById("autofocusPill");
       const sessionPill = document.getElementById("sessionPill");
+      const agentPill = document.getElementById("agentPill");
       const versionLabel = document.getElementById("versionLabel");
       const updateDesc = document.getElementById("updateDesc");
       const updatePill = document.getElementById("updatePill");
@@ -585,6 +652,7 @@
       ];
 
       const state = {
+        tab: "general",
         cursor: 0,
         editing: false,
         modalOpen: null, // null | "engine" | "import"
@@ -597,6 +665,7 @@
           sidebar_visible: true,
           block_autofocus: true,
           restore_session: true,
+          agent_bridge: false,
         },
       };
 
@@ -619,8 +688,28 @@
         showBanner("Settings saved to ~/.config/vim-browser/data.json");
       }
 
+      function setSettingsTab(nextTab) {
+        if (!TAB_ORDER.includes(nextTab)) return;
+        state.tab = nextTab;
+        state.cursor = 0;
+        render();
+      }
+
+      tabButtons.forEach((btn) => {
+        btn.addEventListener("click", () => setSettingsTab(btn.dataset.tab));
+      });
+
       function render() {
-        rows.forEach((r, idx) => r.classList.toggle("selected", idx === state.cursor));
+        tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+        tabPanes.forEach((p) => p.classList.toggle("active", p.dataset.pane === state.tab));
+        const visRows = getVisibleRows();
+        if (state.cursor >= visRows.length) state.cursor = Math.max(0, visRows.length - 1);
+        allRows.forEach((r) => r.classList.remove("selected"));
+        visRows.forEach((r, idx) => {
+          const sel = idx === state.cursor;
+          r.classList.toggle("selected", sel);
+          if (sel) r.scrollIntoView({ block: "nearest" });
+        });
         const th = THEMES.find((t) => t.id === state.config.theme) || THEMES[0];
         themePill.textContent = th.label;
         document.documentElement.dataset.theme = th.id;
@@ -638,6 +727,9 @@
 
         sessionPill.textContent = state.config.restore_session ? "ON" : "OFF";
         sessionPill.className = state.config.restore_session ? "pill on" : "pill off";
+
+        agentPill.textContent = state.config.agent_bridge ? "ON" : "OFF";
+        agentPill.className = state.config.agent_bridge ? "pill on" : "pill off";
       }
 
       function renderThemeModal() {
@@ -786,7 +878,9 @@
       });
 
       function activateCurrent() {
-        const item = rows[state.cursor].dataset.item;
+        const visRows = getVisibleRows();
+        if (!visRows[state.cursor]) return;
+        const item = visRows[state.cursor].dataset.item;
         if (item === "theme") {
           openThemeModal();
           return;
@@ -815,6 +909,12 @@
         }
         if (item === "restore_session") {
           state.config.restore_session = !state.config.restore_session;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "agent_bridge") {
+          state.config.agent_bridge = !state.config.agent_bridge;
           render();
           saveConfig();
           return;
@@ -861,8 +961,11 @@
         }
       }
 
-      rows.forEach((row, idx) => {
+      allRows.forEach((row) => {
         row.addEventListener("click", (e) => {
+          const visRows = getVisibleRows();
+          const idx = visRows.indexOf(row);
+          if (idx === -1) return;
           state.cursor = idx;
           render();
           if (e.target === homeInput) {
@@ -1142,21 +1245,70 @@
 
         if (e.altKey) return;
 
+        const visRows = getVisibleRows();
         switch (e.key) {
+          case "1":
+            e.preventDefault();
+            setSettingsTab("general");
+            break;
+          case "2":
+            e.preventDefault();
+            setSettingsTab("security");
+            break;
+          case "3":
+            e.preventDefault();
+            setSettingsTab("data");
+            break;
+          case "h":
+          case "ArrowLeft": {
+            e.preventDefault();
+            const cur = TAB_ORDER.indexOf(state.tab);
+            setSettingsTab(TAB_ORDER[(cur - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
+            break;
+          }
+          case "l":
+          case "ArrowRight": {
+            e.preventDefault();
+            const cur = TAB_ORDER.indexOf(state.tab);
+            setSettingsTab(TAB_ORDER[(cur + 1) % TAB_ORDER.length]);
+            break;
+          }
+          case "Tab": {
+            e.preventDefault();
+            const cur = TAB_ORDER.indexOf(state.tab);
+            const delta = e.shiftKey ? -1 : 1;
+            setSettingsTab(TAB_ORDER[(cur + delta + TAB_ORDER.length) % TAB_ORDER.length]);
+            break;
+          }
           case "j":
           case "ArrowDown":
             e.preventDefault();
-            state.cursor = (state.cursor + 1) % rows.length;
-            render();
+            if (visRows.length > 0) {
+              state.cursor = (state.cursor + 1) % visRows.length;
+              render();
+            }
             break;
           case "k":
           case "ArrowUp":
             e.preventDefault();
-            state.cursor = (state.cursor - 1 + rows.length) % rows.length;
+            if (visRows.length > 0) {
+              state.cursor = (state.cursor - 1 + visRows.length) % visRows.length;
+              render();
+            }
+            break;
+          case "g":
+            e.preventDefault();
+            state.cursor = 0;
             render();
             break;
+          case "G":
+            e.preventDefault();
+            if (visRows.length > 0) {
+              state.cursor = visRows.length - 1;
+              render();
+            }
+            break;
           case "Enter":
-          case "l":
           case " ":
             e.preventDefault();
             activateCurrent();

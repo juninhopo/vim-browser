@@ -9,7 +9,7 @@ use wry::{
 
 use crate::{
     DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, OTP_HTML, PASSWORDS_HTML,
-    RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML, UserEvent,
+    RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML, SUBFRAME_JS, UserEvent,
     downloads,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
@@ -375,6 +375,7 @@ impl TabManager {
             .with_visible(activate)
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
+            .with_initialization_script_for_main_only(SUBFRAME_JS, false)
             .with_new_window_req_handler(move |url, features| {
                 // NEVER allow external floating windows. Every new window request becomes an
                 // internal tab inside vim-browser:
@@ -1282,6 +1283,76 @@ impl TabManager {
         }
     }
 
+    pub fn push_cmd_suggestions_to_active(&self, data: &crate::storage::StoreData) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        #[derive(serde::Serialize)]
+        struct Suggestion<'a> {
+            kind: &'static str,
+            key: Option<&'a str>,
+            title: &'a str,
+            url: &'a str,
+            visits: u32,
+        }
+        let mut items: Vec<Suggestion<'_>> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+
+        for (k, qm) in &data.quickmarks {
+            if seen.insert(qm.url.as_str()) {
+                items.push(Suggestion {
+                    kind: "qm",
+                    key: Some(k.as_str()),
+                    title: if qm.title.trim().is_empty() {
+                        qm.url.as_str()
+                    } else {
+                        qm.title.as_str()
+                    },
+                    url: qm.url.as_str(),
+                    visits: 0,
+                });
+            }
+        }
+        for bm in &data.bookmarks {
+            if seen.insert(bm.url.as_str()) {
+                items.push(Suggestion {
+                    kind: "bm",
+                    key: None,
+                    title: if bm.title.trim().is_empty() {
+                        bm.url.as_str()
+                    } else {
+                        bm.title.as_str()
+                    },
+                    url: bm.url.as_str(),
+                    visits: 0,
+                });
+            }
+        }
+        let mut hist: Vec<_> = data.history.iter().collect();
+        hist.sort_by(|a, b| b.last_visited.cmp(&a.last_visited));
+        for h in hist {
+            if seen.insert(h.url.as_str()) {
+                items.push(Suggestion {
+                    kind: "hist",
+                    key: None,
+                    title: if h.title.trim().is_empty() {
+                        h.url.as_str()
+                    } else {
+                        h.title.as_str()
+                    },
+                    url: h.url.as_str(),
+                    visits: h.visits,
+                });
+            }
+        }
+        if let Ok(json) = serde_json::to_string(&items) {
+            let script = format!(
+                "window.__VIM_CMD_SUGGESTIONS__ && window.__VIM_CMD_SUGGESTIONS__({json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
     pub fn update_audio(&mut self, tab_id: usize, playing: bool, muted: bool) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
             if tab.playing_audio != playing || tab.muted != muted {
@@ -2031,6 +2102,144 @@ impl TabManager {
                 "window.__VIM_BROWSER_PW_OVERLAY__ && window.__VIM_BROWSER_PW_OVERLAY__({json});"
             );
             let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_voice_status_to_active(&self, open: bool, status: &str, level: f32, secs: u64) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(s_json) = serde_json::to_string(status) {
+            let script = format!(
+                "window.__VIM_VOICE_STATUS__ && window.__VIM_VOICE_STATUS__({open}, {s_json}, {level:.3}, {secs});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_voice_insert_to_active(&self, text: &str) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(t_json) = serde_json::to_string(text) {
+            let script = format!(
+                "window.__VIM_VOICE_INSERT__ && window.__VIM_VOICE_INSERT__({t_json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn agent_status_json(&self) -> serde_json::Value {
+        let tabs: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, t)| {
+                serde_json::json!({
+                    "index": index,
+                    "id": t.id,
+                    "title": t.title,
+                    "url": t.url,
+                    "pinned": t.pinned,
+                    "protected": t.is_otp || t.is_passwords || t.is_settings,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
+            "active_tab": self.active,
+            "tabs": tabs,
+        })
+    }
+
+    pub fn agent_is_protected_tab(&self) -> bool {
+        self.active_tab()
+            .map(|t| t.is_otp || t.is_passwords || t.is_settings)
+            .unwrap_or(false)
+    }
+
+    pub fn agent_dispatch_key(
+        &self,
+        key: &str,
+        ctrl: bool,
+        meta: bool,
+        shift: bool,
+        alt: bool,
+    ) -> Result<(), String> {
+        if self.agent_is_protected_tab() {
+            return Err("blocked on protected vault/settings tab".to_string());
+        }
+        let Some(wv) = self.active_webview() else {
+            return Err("no active tab".to_string());
+        };
+        let t_json = serde_json::to_string(&self.session_token).map_err(|e| e.to_string())?;
+        let k_json = serde_json::to_string(key).map_err(|e| e.to_string())?;
+        let opts = serde_json::json!({
+            "ctrl": ctrl,
+            "meta": meta,
+            "shift": shift,
+            "alt": alt,
+        });
+        let script = format!(
+            "window.__VIM_AGENT_KEY__ && window.__VIM_AGENT_KEY__({t_json}, {k_json}, {opts});"
+        );
+        wv.evaluate_script(&script).map_err(|e| e.to_string())
+    }
+
+    pub fn agent_eval(&self, req_id: u64, js: &str) -> Result<(), String> {
+        if self.agent_is_protected_tab() {
+            return Err("blocked on protected vault/settings tab".to_string());
+        }
+        let Some(wv) = self.active_webview() else {
+            return Err("no active tab".to_string());
+        };
+        let t_json = serde_json::to_string(&self.session_token).map_err(|e| e.to_string())?;
+        let js_json = serde_json::to_string(js).map_err(|e| e.to_string())?;
+        let script = format!(
+            "window.__VIM_AGENT_EVAL__ && window.__VIM_AGENT_EVAL__({t_json}, {req_id}, {js_json});"
+        );
+        wv.evaluate_script(&script).map_err(|e| e.to_string())
+    }
+
+    pub fn capture_window_png(&self, window: &Window) -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::AnyObject;
+            use tao::platform::macos::WindowExtMacOS;
+
+            let wid: isize = unsafe {
+                let ns_win = window.ns_window() as *mut AnyObject;
+                if ns_win.is_null() {
+                    return Err("window handle unavailable".to_string());
+                }
+                msg_send![ns_win, windowNumber]
+            };
+            let shot_dir = crate::agent::agent_socket_path()
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(std::env::temp_dir);
+            let _ = std::fs::create_dir_all(&shot_dir);
+            let out_path = shot_dir.join(format!(".shot-{}.png", std::process::id()));
+            let status = std::process::Command::new("/usr/sbin/screencapture")
+                .args(["-l", &wid.to_string(), "-o", "-x"])
+                .arg(&out_path)
+                .status()
+                .map_err(|e| format!("screencapture spawn failed: {e}"))?;
+            if !status.success() {
+                let _ = std::fs::remove_file(&out_path);
+                return Err("screencapture returned non-zero (check Screen Recording permission)".to_string());
+            }
+            let bytes = std::fs::read(&out_path).map_err(|e| format!("read screenshot failed: {e}"))?;
+            let _ = std::fs::remove_file(&out_path);
+            Ok(bytes)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window;
+            Err("screenshot only supported on macOS".to_string())
         }
     }
 }

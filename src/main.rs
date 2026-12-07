@@ -1,3 +1,4 @@
+mod agent;
 mod downloads;
 mod files;
 mod ipc;
@@ -8,6 +9,7 @@ mod passwords;
 mod storage;
 mod tabs;
 mod updater;
+mod voice;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -42,6 +44,7 @@ pub const RUNTIME_JS: &str = concat!(
     include_str!("runtime/hud.js"),
 );
 pub const INSPECTOR_JS: &str = include_str!("runtime/inspector_agent.js");
+pub const SUBFRAME_JS: &str = include_str!("runtime/subframe.js");
 pub const INSPECTOR_HTML: &str = include_str!("ui/inspector.html");
 pub const SIDEBAR_HTML: &str = include_str!("ui/sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
@@ -253,6 +256,12 @@ pub enum UserEvent {
     },
     CheckExternalDrives,
     AdoptPopupTab,
+    AgentRequest {
+        req_id: u64,
+        cmd: agent::AgentCommand,
+        reply: std::sync::mpsc::Sender<agent::AgentResponse>,
+    },
+    Voice(voice::VoiceUpdate),
 }
 
 fn main() -> wry::Result<()> {
@@ -265,7 +274,15 @@ fn main() -> wry::Result<()> {
         .filter(|s| s.available)
         .map(|s| s.path)
         .collect();
-    let cli_arg = std::env::args().nth(1);
+    let mut agent_cli = false;
+    let mut cli_arg: Option<String> = None;
+    for arg in std::env::args().skip(1) {
+        if arg == "--agent" {
+            agent_cli = true;
+        } else if cli_arg.is_none() {
+            cli_arg = Some(arg);
+        }
+    }
     let raw_target = cli_arg
         .clone()
         .unwrap_or_else(|| store.data.config.home_url.clone());
@@ -321,6 +338,31 @@ fn main() -> wry::Result<()> {
         tab_manager.create_tab(&window, &proxy, &start_url, false)?;
     }
 
+    let mut agent_server: Option<agent::AgentServer> =
+        if agent_cli || store.data.config.agent_bridge {
+            match agent::AgentServer::start(proxy.clone()) {
+                Ok(srv) => {
+                    log_line(&format!(
+                        "AI Agent Bridge listening on {} (token: {})",
+                        agent::agent_socket_path().display(),
+                        agent::agent_token_path().display()
+                    ));
+                    Some(srv)
+                }
+                Err(err) => {
+                    log_line(&format!("AI Agent Bridge failed to start: {err}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+    let mut pending_agent_evals: std::collections::HashMap<
+        u64,
+        std::sync::mpsc::Sender<agent::AgentResponse>,
+    > = std::collections::HashMap::new();
+    let mut voice_session: Option<voice::VoiceSession> = None;
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
@@ -370,6 +412,128 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::AdoptPopupTab) => {
                 tab_manager.adopt_pending_popups(&window);
+            }
+            Event::UserEvent(UserEvent::Voice(upd)) => match upd {
+                voice::VoiceUpdate::Status { status, level, secs } => {
+                    tab_manager.push_voice_status_to_active(true, &status, level, secs);
+                }
+                voice::VoiceUpdate::Done(text) => {
+                    voice_session = None;
+                    tab_manager.push_voice_status_to_active(false, "", 0.0, 0);
+                    let _ = ipc::copy_text(&text);
+                    tab_manager.push_voice_insert_to_active(&text);
+                }
+                voice::VoiceUpdate::Error(err) => {
+                    voice_session = None;
+                    tab_manager.push_voice_status_to_active(false, "", 0.0, 0);
+                    tab_manager.toast_active(&format!("Voice: {err}"), true);
+                }
+                voice::VoiceUpdate::Cancelled => {
+                    voice_session = None;
+                    tab_manager.push_voice_status_to_active(false, "", 0.0, 0);
+                    tab_manager.toast_active("Voice dictation cancelled", false);
+                }
+            },
+            Event::UserEvent(UserEvent::AgentRequest { req_id, cmd, reply }) => {
+                use agent::{AgentCommand, AgentResponse};
+                match cmd {
+                    AgentCommand::Status => {
+                        let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
+                    }
+                    AgentCommand::Navigate { url } => {
+                        let target = ipc::normalize_target_with_engine(
+                            &url,
+                            &store.data.config.search_engine,
+                            &store.data.config.home_url,
+                        );
+                        if let Some(wv) = tab_manager.active_webview() {
+                            match wv.load_url(&target) {
+                                Ok(_) => {
+                                    let _ = reply.send(AgentResponse::json_ok(
+                                        serde_json::json!({ "ok": true, "url": target }),
+                                    ));
+                                }
+                                Err(err) => {
+                                    let _ = reply.send(AgentResponse::json_err(500, &err.to_string()));
+                                }
+                            }
+                        } else {
+                            let _ = reply.send(AgentResponse::json_err(500, "no active tab"));
+                        }
+                    }
+                    AgentCommand::NewTab { url } => {
+                        let target = url
+                            .map(|u| {
+                                ipc::normalize_target_with_engine(
+                                    &u,
+                                    &store.data.config.search_engine,
+                                    &store.data.config.home_url,
+                                )
+                            })
+                            .unwrap_or_else(|| store.data.config.home_url.clone());
+                        match tab_manager.create_tab(&window, &proxy, &target, false) {
+                            Ok(_) => {
+                                let _ = reply.send(AgentResponse::json_ok(
+                                    tab_manager.agent_status_json(),
+                                ));
+                            }
+                            Err(err) => {
+                                let _ = reply.send(AgentResponse::json_err(500, &err.to_string()));
+                            }
+                        }
+                    }
+                    AgentCommand::SwitchTab { index } => {
+                        tab_manager.switch_to(&window, index);
+                        let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
+                    }
+                    AgentCommand::CloseTab => {
+                        tab_manager.close_active_tab(&window);
+                        let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
+                    }
+                    AgentCommand::Key {
+                        key,
+                        ctrl,
+                        meta,
+                        shift,
+                        alt,
+                    } => match tab_manager.agent_dispatch_key(&key, ctrl, meta, shift, alt) {
+                        Ok(_) => {
+                            let _ = reply.send(AgentResponse::json_ok(
+                                serde_json::json!({ "ok": true, "key": key }),
+                            ));
+                        }
+                        Err(err) => {
+                            let _ = reply.send(AgentResponse::json_err(403, &err));
+                        }
+                    },
+                    AgentCommand::Eval { js } => match tab_manager.agent_eval(req_id, &js) {
+                        Ok(_) => {
+                            pending_agent_evals.insert(req_id, reply);
+                        }
+                        Err(err) => {
+                            let _ = reply.send(AgentResponse::json_err(403, &err));
+                        }
+                    },
+                    AgentCommand::Text => {
+                        let js = "return { title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 40000) };";
+                        match tab_manager.agent_eval(req_id, js) {
+                            Ok(_) => {
+                                pending_agent_evals.insert(req_id, reply);
+                            }
+                            Err(err) => {
+                                let _ = reply.send(AgentResponse::json_err(403, &err));
+                            }
+                        }
+                    }
+                    AgentCommand::Screenshot => match tab_manager.capture_window_png(&window) {
+                        Ok(bytes) => {
+                            let _ = reply.send(AgentResponse::png_ok(bytes));
+                        }
+                        Err(err) => {
+                            let _ = reply.send(AgentResponse::json_err(500, &err));
+                        }
+                    },
+                }
             }
             Event::UserEvent(UserEvent::UpdateChecked {
                 res,
@@ -590,6 +754,7 @@ fn main() -> wry::Result<()> {
                     IpcMessage::RequestStats
                     | IpcMessage::RequestOtp
                     | IpcMessage::RequestOtpOverlay
+                    | IpcMessage::RequestCmdSuggestions
                     | IpcMessage::UpdateMeta { .. }
                     | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
@@ -1445,6 +1610,42 @@ fn main() -> wry::Result<()> {
                 IpcMessage::RequestLibrary { kind } => {
                     tab_manager.push_library_to_active(&kind, &store.data);
                 }
+                IpcMessage::RequestCmdSuggestions => {
+                    tab_manager.push_cmd_suggestions_to_active(&store.data);
+                }
+                IpcMessage::VoiceToggle => {
+                    if let Some(sess) = &voice_session {
+                        sess.stop_and_transcribe();
+                        tab_manager.push_voice_status_to_active(true, "Transcribing (PT/EN)...", 0.0, 0);
+                    } else {
+                        voice_session = Some(voice::VoiceSession::start(proxy.clone()));
+                        tab_manager.push_voice_status_to_active(true, "Starting microphone...", 0.0, 0);
+                    }
+                }
+                IpcMessage::VoiceStop => {
+                    if let Some(sess) = &voice_session {
+                        sess.stop_and_transcribe();
+                        tab_manager.push_voice_status_to_active(true, "Transcribing (PT/EN)...", 0.0, 0);
+                    }
+                }
+                IpcMessage::VoiceCancel => {
+                    if let Some(sess) = voice_session.take() {
+                        sess.cancel();
+                    }
+                    tab_manager.push_voice_status_to_active(false, "", 0.0, 0);
+                }
+                IpcMessage::AgentEvalResult { req_id, ok, value } => {
+                    if let Some(reply) = pending_agent_evals.remove(&req_id) {
+                        let resp = if ok {
+                            let parsed: serde_json::Value =
+                                serde_json::from_str(&value).unwrap_or(serde_json::Value::String(value));
+                            agent::AgentResponse::json_ok(serde_json::json!({ "ok": true, "result": parsed }))
+                        } else {
+                            agent::AgentResponse::json_err(400, &value)
+                        };
+                        let _ = reply.send(resp);
+                    }
+                }
                 IpcMessage::ImportChromeBookmarks => match store.import_chrome_bookmarks() {
                     Ok(count) => {
                         let msg = format!("Imported {count} Chrome bookmarks");
@@ -1499,9 +1700,24 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::UpdateConfig { config } => {
                     let theme = config.theme.clone();
+                    let want_agent = agent_cli || config.agent_bridge;
                     store.update_config(config);
                     tab_manager.set_theme(&window, &theme);
-                    tab_manager.push_settings_if_open(&store, None, false);
+                    let notice = if want_agent && agent_server.is_none() {
+                        match agent::AgentServer::start(proxy.clone()) {
+                            Ok(srv) => {
+                                agent_server = Some(srv);
+                                Some("AI Agent Bridge enabled (~/.config/vim-browser/agent.sock)")
+                            }
+                            Err(_) => Some("Failed to start AI Agent Bridge"),
+                        }
+                    } else if !want_agent && agent_server.is_some() {
+                        agent_server = None;
+                        Some("AI Agent Bridge disabled")
+                    } else {
+                        None
+                    };
+                    tab_manager.push_settings_if_open(&store, notice, false);
                 }
                 IpcMessage::ClearHistory => {
                     let removed = store.clear_history();

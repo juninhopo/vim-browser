@@ -271,28 +271,49 @@
     }
 
     if (action === "click") {
-      if (isEditable(el)) {
+      if (el && isEditable(el)) {
         state.allowInsert = true;
         el.focus();
         setMode(MODES.INSERT);
         return;
       }
-      const link = el.closest ? el.closest("a[href]") : null;
+      const link = el && el.closest ? el.closest("a[href]") : null;
       if (link && link.target === "_blank" && link.href && !link.href.startsWith("javascript:")) {
         ipcSend({ type: "new_tab", url: link.href });
         return;
       }
-      // Use a real native macOS NSEvent click so isTrusted === true (works on YouTube Skip Ad,
-      // Shadow DOM buttons, OAuth tabs, and anti-bot controls that ignore synthetic el.click()).
+      // Use a real native macOS NSEvent click when the target center actually hits `el`
+      // (so isTrusted === true for YouTube Skip Ad, Shadow DOM, OAuth, cross-origin iframes).
+      // If `el` is a same-document element whose bounding box center doesn't hit `el`
+      // (e.g. Gmail's "Fechar" Closure span with oversized wrapper rect), dispatch directly on `el`.
       const r = item.rect;
       if (r && r.width > 0 && r.height > 0) {
-        const cx = r.left + r.width * 0.5;
-        const cy = r.top + r.height * 0.5;
+        let cx = r.left + r.width * 0.5;
+        let cy = r.top + r.height * 0.5;
+        if (el) {
+          const hitCenter = document.elementFromPoint(cx, cy);
+          const hitsEl = (h) => h && (h === el || el.contains(h) || h.contains(el));
+          if (!hitsEl(hitCenter)) {
+            const altX = r.left + Math.min(r.width * 0.5, 16);
+            const altY = r.top + Math.min(r.height * 0.5, 10);
+            if (hitsEl(document.elementFromPoint(altX, altY))) {
+              cx = altX;
+              cy = altY;
+            } else {
+              el.focus && el.focus();
+              const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy };
+              el.dispatchEvent(new MouseEvent("mousedown", opts));
+              el.dispatchEvent(new MouseEvent("mouseup", opts));
+              el.click();
+              return;
+            }
+          }
+        }
         ipcSend({ type: "native_click", x: cx, y: cy });
         return;
       }
-      el.focus && el.focus();
-      el.click();
+      el && el.focus && el.focus();
+      el && el.click();
       return;
     }
 
@@ -304,6 +325,57 @@
     if (action === "copy_link_url") {
       ipcSend({ type: "copy_text", text: meta.url });
       showToast(`Copied link: ${meta.url}`);
+      return;
+    }
+
+    if (action === "copy_text") {
+      const text = ((el && (el.innerText || el.textContent)) || (meta && meta.text) || "").trim();
+      if (!text) {
+        showToast("Empty text block", 1600, true);
+        return;
+      }
+      ipcSend({ type: "copy_text", text });
+      const preview = text.replace(/\s+/g, " ").slice(0, 56);
+      showToast(`Copied: "${preview}${text.length > 56 ? "…" : ""}"`);
+      return;
+    }
+
+    if (action === "scroll_pick") {
+      if (!el) return;
+      state.activeScrollEl = el;
+      if (!meta.isRoot) flashScrollTarget(el);
+      showToast(`Scroll area locked: ${meta.label}`, 2000);
+      updateScrollIndicator();
+      return;
+    }
+
+    if (action === "visual_pick") {
+      if (!el) return;
+      const sel = window.getSelection();
+      if (!sel) return;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          return n.nodeValue && n.nodeValue.trim()
+            ? NodeFilter.FILTER_ACCEPT
+            : NodeFilter.FILTER_REJECT;
+        },
+      });
+      const textNode = walker.nextNode();
+      if (!textNode) {
+        showToast("No selectable text in block", 1600, true);
+        return;
+      }
+      const raw = textNode.nodeValue || "";
+      const start = Math.max(0, raw.search(/\S/));
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, Math.min(raw.length, start + 1));
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try {
+        sel.modify("extend", "forward", "word");
+      } catch (_) {}
+      enterVisualMode(false);
       return;
     }
 
@@ -450,30 +522,158 @@
     }
   }
 
-  function startHints(action) {
-    if (!hud) mountHud();
-    toggleHelp(false);
-    cancelHints(false);
+  let crossIframeHintSeq = 0;
 
-    if (action === "click") {
-      wakeVideoPlayerControls();
+  function collectCrossOriginIframeHints(callback) {
+    const iframes = [];
+    for (const f of document.querySelectorAll("iframe")) {
+      const r = f.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) continue;
+      if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) {
+        continue;
+      }
+      const st = window.getComputedStyle(f);
+      if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity) === 0) {
+        continue;
+      }
+      let crossOrigin = false;
+      try {
+        void f.contentDocument.body;
+      } catch (_) {
+        crossOrigin = true;
+      }
+      if (crossOrigin && f.contentWindow) {
+        iframes.push({ frame: f, rect: r });
+      }
+    }
+    if (iframes.length === 0) {
+      callback([], []);
+      return;
     }
 
-    let rawTargets = [];
-    if (action === "click") rawTargets = collectClickableTargets();
-    else if (action === "copy_link_url" || action === "open_new_tab") rawTargets = collectLinkTargets();
-    else if (action === "inspect_pick") rawTargets = collectInspectableTargets();
-    else rawTargets = collectImageTargets();
+    const reqId = ++crossIframeHintSeq;
+    const collected = [];
+    const coveredRects = [];
+    let remaining = iframes.length;
+    let done = false;
 
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("message", onMsg);
+      callback(collected, coveredRects);
+    };
+
+    const onMsg = (ev) => {
+      const data = ev.data;
+      if (!data || data.__vimBrowserHintRes !== true || data.reqId !== reqId) return;
+      const entry = iframes.find((it) => it.frame.contentWindow === ev.source);
+      if (!entry) return;
+      const fr = entry.rect;
+      if (Array.isArray(data.rects) && data.rects.length > 0) {
+        coveredRects.push(fr);
+        for (const r of data.rects) {
+          const left = fr.left + r.left;
+          const top = fr.top + r.top;
+          if (left + r.width < 0 || top + r.height < 0) continue;
+          if (left > window.innerWidth || top > window.innerHeight) continue;
+          collected.push({
+            el: null,
+            rect: {
+              left,
+              top,
+              right: left + r.width,
+              bottom: top + r.height,
+              width: r.width,
+              height: r.height,
+            },
+            meta: { crossIframe: true },
+          });
+        }
+      }
+      remaining--;
+      if (remaining <= 0) finish();
+    };
+
+    window.addEventListener("message", onMsg);
+    for (const it of iframes) {
+      try {
+        it.frame.contentWindow.postMessage({ __vimBrowserHintReq: true, reqId }, "*");
+      } catch (_) {
+        remaining--;
+      }
+    }
+    if (remaining <= 0) {
+      finish();
+    } else {
+      setTimeout(finish, 45);
+    }
+  }
+
+  function collectTextTargets() {
+    const selector =
+      "p, h1, h2, h3, h4, h5, h6, pre, code, li, blockquote, td, th, dt, dd, label, a, span, div";
+    const blockTags = new Set([
+      "P", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "BLOCKQUOTE", "LI", "TD", "TH", "DT", "DD",
+    ]);
+    const raw = queryAllDeep(selector);
+    const out = [];
+    const seen = new Set();
+
+    for (const el of raw) {
+      if (hud && hud.host.contains(el)) continue;
+      if (el.closest && el.closest("button, [role='button']")) continue;
+      if (!isVisible(el, 8)) continue;
+      const tag = el.tagName;
+
+      // For generic containers (div/span/a/li/td), only pick them if they have direct non-whitespace
+      // text nodes (avoids putting badges on huge page wrappers or layout tables).
+      if (!blockTags.has(tag) && tag !== "CODE" && tag !== "LABEL") {
+        let hasDirectText = false;
+        for (const n of el.childNodes) {
+          if (n.nodeType === Node.TEXT_NODE && n.nodeValue && n.nodeValue.trim().length >= 2) {
+            hasDirectText = true;
+            break;
+          }
+        }
+        if (!hasDirectText) continue;
+      }
+
+      // Skip <pre> children <code> if <pre> itself will be picked, and skip <li>/<td> with nested blocks.
+      if (tag === "CODE" && el.parentElement && el.parentElement.tagName === "PRE") continue;
+      if ((tag === "LI" || tag === "TD") && el.querySelector("p, h1, h2, h3, pre, table")) continue;
+
+      const text = (el.innerText || el.textContent || "").trim();
+      if (text.length < 2) continue;
+
+      const rect = getHintAnchorRect(el);
+      if (rect.width < 12 || rect.height < 10) continue;
+      if (rect.width > window.innerWidth * 0.98 && rect.height > window.innerHeight * 0.85) {
+        continue;
+      }
+      const key = `${Math.round(rect.left / 10)}:${Math.round(rect.top / 10)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      out.push({ el, rect, meta: { text } });
+      if (out.length >= 220) break;
+    }
+
+    return out;
+  }
+
+  function renderHintTargets(action, rawTargets) {
     if (rawTargets.length === 0) {
       const label =
         action === "click"
           ? "clickable elements"
           : action === "copy_link_url" || action === "open_new_tab"
             ? "links"
-            : action === "inspect_pick"
-              ? "inspectable elements"
-              : "images";
+            : action === "copy_text" || action === "visual_pick"
+              ? "text blocks"
+              : action === "inspect_pick"
+                ? "inspectable elements"
+                : "images";
       showToast(`No visible ${label} found`);
       if (action === "inspect_pick" && state.inspectPickCb) {
         const cb = state.inspectPickCb;
@@ -490,6 +690,9 @@
       action === "scan_qr" ||
       action === "open_image" ||
       action === "copy_image_url" ||
+      action === "copy_text" ||
+      action === "visual_pick" ||
+      action === "scroll_pick" ||
       action === "inspect_pick";
 
     const frag = document.createDocumentFragment();
@@ -521,15 +724,50 @@
     hud.hintsLayer.replaceChildren();
     hud.hintsLayer.appendChild(frag);
     hud.hintsLayer.style.display = "block";
-    try {
-      if (typeof hud.host.showPopover === "function") {
-        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
-        hud.host.showPopover();
-      }
-    } catch (_) {}
 
     state.hints = { action, typed: "", items };
     setMode(MODES.HINTS);
+  }
+
+  function startHints(action) {
+    if (!hud) mountHud();
+    toggleHelp(false);
+    cancelHints(false);
+
+    if (action === "click") {
+      wakeVideoPlayerControls();
+      const baseTargets = collectClickableTargets();
+      collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
+        // Filter out page elements sitting behind an active cross-origin iframe overlay
+        // (e.g. Gmail's "Escolha o Chrome" or Account Switcher popup).
+        const visibleBase =
+          coveredRects.length === 0
+            ? baseTargets
+            : baseTargets.filter((t) => {
+                const cx = t.rect.left + t.rect.width * 0.5;
+                const cy = t.rect.top + t.rect.height * 0.5;
+                return !coveredRects.some(
+                  (cr) => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom
+                );
+              });
+        renderHintTargets(action, [...iframeTargets, ...visibleBase]);
+      });
+      return;
+    }
+
+    let rawTargets = [];
+    if (action === "copy_link_url" || action === "open_new_tab") rawTargets = collectLinkTargets();
+    else if (action === "copy_text" || action === "visual_pick") rawTargets = collectTextTargets();
+    else if (action === "scroll_pick") {
+      rawTargets = collectAllScrollPanes().map((p) => ({
+        el: p.el,
+        rect: p.rect,
+        meta: { isRoot: p.isRoot, canY: p.canY, canX: p.canX, label: scrollPaneLabel(p) },
+      }));
+    } else if (action === "inspect_pick") rawTargets = collectInspectableTargets();
+    else rawTargets = collectImageTargets();
+
+    renderHintTargets(action, rawTargets);
   }
 
   function updateHintsFilter() {
