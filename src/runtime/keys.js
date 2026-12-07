@@ -131,6 +131,18 @@
           ipcSend({ type: "open_downloads" });
         }
         break;
+      case "voice":
+      case "dictate": {
+        const active = getDeepActiveElement();
+        if (isEditable(active)) state.voiceTarget = active;
+        ipcSend({ type: "voice_toggle" });
+        break;
+      }
+      case "assist":
+      case "talk":
+      case "voz":
+        ipcSend({ type: "voice_command_toggle" });
+        break;
       case "otp":
       case "2fa":
       case "totp":
@@ -392,6 +404,8 @@
         ipcSend({ type: "start_element_picker" });
       } else if (seq === "gp") {
         ipcSend({ type: "toggle_pin_tab", index: null });
+      } else if (seq === "gs") {
+        startHints("scroll_pick");
       } else if (seq === "gt") {
         if (explicitCount && explicitCount >= 1) {
           ipcSend({ type: "switch_tab", index: explicitCount - 1 });
@@ -408,6 +422,10 @@
         startHints("copy_image_url");
       } else if (seq === "yl") {
         startHints("copy_link_url");
+      } else if (seq === "yt") {
+        startHints("copy_text");
+      } else if (seq === "yv") {
+        startHints("visual_pick");
       } else if (seq === "zi") {
         ipcSend({ type: "zoom", delta: 0.1 });
       } else if (seq === "zo") {
@@ -756,6 +774,35 @@
         ipcSend({ type: "request_passwords_overlay" });
         return;
       }
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.shiftKey) {
+          ipcSend({ type: "voice_command_toggle" });
+          return;
+        }
+        if (!state.voiceOpen) {
+          const active = getDeepActiveElement();
+          state.voiceTarget = isEditable(active) ? active : null;
+        }
+        ipcSend({ type: "voice_toggle" });
+        return;
+      }
+    }
+
+    if (state.voiceOpen) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "voice_stop" });
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "voice_cancel" });
+        return;
+      }
     }
 
     // Global macOS shortcuts that work in every mode.
@@ -782,6 +829,15 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         ipcSend({ type: "open_settings" });
+        return;
+      }
+      if (e.key === "l" || e.key === "L") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openCommandBar(`open ${window.location.href}`);
+        if (hud && hud.cmdInput) {
+          hud.cmdInput.setSelectionRange(5, hud.cmdInput.value.length);
+        }
         return;
       }
       if (e.key === "[" || e.key === "ArrowLeft") {
@@ -924,29 +980,35 @@
   function updateScrollIndicator() {
     if (!hud) return;
     const root = document.scrollingElement || document.documentElement;
-    if (!root) {
+    const target = findScrollTarget("y") || root;
+    if (!target) {
       hud.scrollEl.textContent = "ALL";
       if (hud.scrollTrack) hud.scrollTrack.style.display = "none";
       return;
     }
-    const maxScroll = root.scrollHeight - window.innerHeight;
+    const isRoot =
+      target === document.scrollingElement ||
+      target === document.documentElement ||
+      target === document.body;
+    const viewH = isRoot ? window.innerHeight : target.clientHeight;
+    const maxScroll = target.scrollHeight - viewH;
     if (maxScroll <= 1) {
       hud.scrollEl.textContent = "ALL";
       if (hud.scrollTrack) hud.scrollTrack.style.display = "none";
     } else {
-      if (root.scrollTop <= 1) {
+      if (target.scrollTop <= 1) {
         hud.scrollEl.textContent = "TOP";
-      } else if (root.scrollTop >= maxScroll - 1) {
+      } else if (target.scrollTop >= maxScroll - 1) {
         hud.scrollEl.textContent = "BOT";
       } else {
-        const pct = Math.round((root.scrollTop / maxScroll) * 100);
+        const pct = Math.round((target.scrollTop / maxScroll) * 100);
         hud.scrollEl.textContent = `${pct}%`;
       }
       if (hud.scrollTrack && hud.scrollThumb) {
         hud.scrollTrack.style.display = "block";
         const trackH = Math.max(1, window.innerHeight - 40);
-        const thumbH = Math.max(28, Math.round((window.innerHeight / root.scrollHeight) * trackH));
-        const ratio = Math.max(0, Math.min(1, root.scrollTop / maxScroll));
+        const thumbH = Math.max(28, Math.round((viewH / target.scrollHeight) * trackH));
+        const ratio = Math.max(0, Math.min(1, target.scrollTop / maxScroll));
         const thumbTop = Math.round(ratio * (trackH - thumbH));
         hud.scrollThumb.style.height = `${thumbH}px`;
         hud.scrollThumb.style.transform = `translateY(${thumbTop}px)`;

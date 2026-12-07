@@ -64,6 +64,8 @@ pub struct BrowserConfig {
     pub ui_zoom: f64,
     #[serde(default)]
     pub backup_paths: Vec<String>,
+    #[serde(default)]
+    pub agent_bridge: bool,
 }
 
 fn default_ui_zoom() -> f64 {
@@ -97,6 +99,7 @@ impl Default for BrowserConfig {
             restore_session: true,
             ui_zoom: 1.0,
             backup_paths: Vec::new(),
+            agent_bridge: false,
         }
     }
 }

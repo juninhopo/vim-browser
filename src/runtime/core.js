@@ -1,57 +1,6 @@
 (() => {
-  if (window.__VIM_BROWSER_INIT__) return;
+  if (window !== window.top || window.__VIM_BROWSER_INIT__) return;
   window.__VIM_BROWSER_INIT__ = true;
-
-  // Subframe bridge: forward non-editable keys to the top frame so ad/embed iframes
-  // cannot steal keyboard focus and break Vim navigation.
-  if (window !== window.top) {
-    window.addEventListener(
-      "keydown",
-      (e) => {
-        const el = document.activeElement;
-        const tag = el ? (el.tagName || "").toUpperCase() : "";
-        const nonText = new Set([
-          "button",
-          "submit",
-          "reset",
-          "checkbox",
-          "radio",
-          "file",
-          "image",
-          "hidden",
-        ]);
-        const editable =
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          (tag === "INPUT" && !nonText.has((el.type || "text").toLowerCase())) ||
-          Boolean(el && el.isContentEditable);
-
-        if (editable && e.key !== "Escape" && !(e.ctrlKey && e.key === "[")) {
-          return;
-        }
-        if (editable && el && typeof el.blur === "function") {
-          el.blur();
-        }
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        try {
-          window.top.postMessage(
-            {
-              __vimBrowserKey: true,
-              key: e.key,
-              ctrlKey: e.ctrlKey,
-              metaKey: e.metaKey,
-              altKey: e.altKey,
-              shiftKey: e.shiftKey,
-            },
-            "*"
-          );
-        } catch (_) {}
-      },
-      true
-    );
-    return;
-  }
 
   const MODES = {
     NORMAL: "NORMAL",
@@ -76,6 +25,9 @@
     open_image: "HINTS: OPEN IMG",
     copy_image_url: "HINTS: IMG URL",
     copy_link_url: "HINTS: LINK URL",
+    copy_text: "HINTS: COPY TEXT",
+    visual_pick: "HINTS: VISUAL",
+    scroll_pick: "HINTS: SCROLL AREA",
     inspect_pick: "HINTS: INSPECT",
   };
 
@@ -88,6 +40,11 @@
     helpOpen: false,
     cmdHistory: [],
     cmdHistoryIdx: -1,
+    cmdSuggestions: {
+      all: [],
+      filtered: [],
+      cursor: -1,
+    },
     hints: null,
     tabs: { active: 0, tabs: [] },
     find: {
@@ -100,6 +57,9 @@
     },
     inspectPickCb: null,
     allowInsert: false,
+    activeScrollEl: null,
+    voiceOpen: false,
+    voiceTarget: null,
     picker: null, // { kind: "bookmarks"|"history", items: [...], filtered: [...], cursor: 0 }
   };
 
@@ -143,6 +103,7 @@
   }
 
   let hud = null;
+  let updateCmdSuggestions = null;
 
   function ipcSend(payload) {
     try {
@@ -221,47 +182,220 @@
     return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   }
 
-  function findScrollTarget(axis) {
-    const root = document.scrollingElement || document.documentElement || document.body;
-    if (root) {
-      if (axis === "y" && root.scrollHeight > window.innerHeight + 2) return root;
-      if (axis === "x" && root.scrollWidth > window.innerWidth + 2) return root;
+  function canActuallyScroll(el, isRoot, axis) {
+    if (!el || (!isRoot && !el.isConnected)) return false;
+    if (hud && (el === hud.host || hud.host.contains(el))) return false;
+    if (isRoot) {
+      const prop = axis === "y" ? "scrollTop" : "scrollLeft";
+      const before = el[prop];
+      const delta = before > 0 ? -1 : 1;
+      el[prop] = before + delta;
+      const after = el[prop];
+      if (after !== before) {
+        el[prop] = before;
+        return true;
+      }
+      return false;
     }
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return false;
+    if (
+      rect.bottom <= 0 ||
+      rect.right <= 0 ||
+      rect.top >= window.innerHeight ||
+      rect.left >= window.innerWidth
+    ) {
+      return false;
+    }
+    const hasOverflow =
+      axis === "y"
+        ? el.scrollHeight > el.clientHeight + 2
+        : el.scrollWidth > el.clientWidth + 2;
+    if (!hasOverflow) return false;
+    const prop = axis === "y" ? "scrollTop" : "scrollLeft";
+    const before = el[prop];
+    const delta = before > 0 ? -1 : 1;
+    el[prop] = before + delta;
+    const after = el[prop];
+    if (after !== before) {
+      el[prop] = before;
+      return true;
+    }
+    return false;
+  }
 
-    let best = root;
-    let bestArea = 0;
-    const nodes = document.querySelectorAll("*");
+  function isRootScrollable(axis) {
+    const root = document.scrollingElement || document.documentElement || document.body;
+    return canActuallyScroll(root, true, axis);
+  }
+
+  function isElementScrollable(el, axis) {
+    return canActuallyScroll(el, false, axis);
+  }
+
+  function visibleRectArea(rect) {
+    const x1 = Math.max(0, rect.left);
+    const y1 = Math.max(0, rect.top);
+    const x2 = Math.min(window.innerWidth, rect.right);
+    const y2 = Math.min(window.innerHeight, rect.bottom);
+    return Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  }
+
+  function collectScrollableContainers(axis) {
+    const list = [];
+    const seen = new Set();
+    const root = document.scrollingElement || document.documentElement || document.body;
+    if (isRootScrollable(axis) && root) {
+      seen.add(root);
+      list.push({ el: root, area: window.innerWidth * window.innerHeight, isRoot: true });
+    }
+    const nodes = queryAllDeep("*");
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
-      if (hud && el === hud.host) continue;
-      const canScroll =
-        axis === "y"
-          ? el.scrollHeight > el.clientHeight + 4
-          : el.scrollWidth > el.clientWidth + 4;
-      if (!canScroll) continue;
-
-      const style = window.getComputedStyle(el);
-      const overflow = axis === "y" ? style.overflowY : style.overflowX;
-      if (overflow !== "auto" && overflow !== "scroll") continue;
-
-      const rect = el.getBoundingClientRect();
-      const area = rect.width * rect.height;
-      if (area > bestArea) {
-        bestArea = area;
-        best = el;
-      }
+      if (seen.has(el)) continue;
+      if (!isElementScrollable(el, axis)) continue;
+      seen.add(el);
+      const isRootLike = el === document.documentElement || el === document.body;
+      const area = isRootLike
+        ? window.innerWidth * window.innerHeight
+        : visibleRectArea(el.getBoundingClientRect());
+      list.push({ el, area, isRoot: isRootLike });
     }
-    return best;
+    list.sort((a, b) => b.area - a.area);
+    return list;
+  }
+
+  let scrollFlashTimer = null;
+
+  function flashScrollTarget(el) {
+    if (!el || !el.style) return;
+    const prevOutline = el.style.outline;
+    const prevOffset = el.style.outlineOffset;
+    el.style.outline = "2px solid #34d399";
+    el.style.outlineOffset = "-2px";
+    if (scrollFlashTimer) clearTimeout(scrollFlashTimer);
+    scrollFlashTimer = setTimeout(() => {
+      try {
+        el.style.outline = prevOutline;
+        el.style.outlineOffset = prevOffset;
+      } catch (_) {}
+    }, 850);
+  }
+
+  function cycleScrollTarget() {
+    const list = collectScrollableContainers("y");
+    if (list.length === 0) {
+      showToast("No scrollable areas on this page", 1800);
+      return;
+    }
+    const curIdx = list.findIndex((it) => it.el === state.activeScrollEl);
+    const nextIdx = (curIdx + 1) % list.length;
+    const picked = list[nextIdx];
+    state.activeScrollEl = picked.el;
+    if (!picked.isRoot) flashScrollTarget(picked.el);
+    const tag = (picked.el.tagName || "page").toLowerCase();
+    const role = picked.el.getAttribute && (picked.el.getAttribute("aria-label") || picked.el.getAttribute("role"));
+    const desc = picked.isRoot ? "page" : role ? `<${tag} ${role}>` : `<${tag}>`;
+    showToast(`Scroll area ${nextIdx + 1}/${list.length}: ${desc}`, 1800);
+    updateScrollIndicator();
+  }
+
+  function collectAllScrollPanes() {
+    const out = [];
+    const seen = new Set();
+    const root = document.scrollingElement || document.documentElement || document.body;
+    const rootY = isRootScrollable("y");
+    const rootX = isRootScrollable("x");
+    if ((rootY || rootX) && root) {
+      seen.add(root);
+      out.push({
+        el: root,
+        isRoot: true,
+        canY: rootY,
+        canX: rootX,
+        rect: {
+          left: 4,
+          top: 4,
+          right: window.innerWidth - 4,
+          bottom: window.innerHeight - 36,
+          width: window.innerWidth - 8,
+          height: window.innerHeight - 40,
+        },
+        area: window.innerWidth * window.innerHeight,
+      });
+    }
+    const nodes = queryAllDeep("*");
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (seen.has(el)) continue;
+      const canY = isElementScrollable(el, "y");
+      const canX = isElementScrollable(el, "x");
+      if (!canY && !canX) continue;
+      seen.add(el);
+      const isRootLike = el === document.documentElement || el === document.body;
+      const rawRect = el.getBoundingClientRect();
+      const rect = isRootLike
+        ? {
+            left: 4,
+            top: 4,
+            right: window.innerWidth - 4,
+            bottom: window.innerHeight - 36,
+            width: window.innerWidth - 8,
+            height: window.innerHeight - 40,
+          }
+        : {
+            left: Math.max(2, rawRect.left),
+            top: Math.max(2, rawRect.top),
+            right: Math.min(window.innerWidth - 2, rawRect.right),
+            bottom: Math.min(window.innerHeight - 34, rawRect.bottom),
+            width: Math.max(
+              20,
+              Math.min(window.innerWidth - 2, rawRect.right) - Math.max(2, rawRect.left)
+            ),
+            height: Math.max(
+              20,
+              Math.min(window.innerHeight - 34, rawRect.bottom) - Math.max(2, rawRect.top)
+            ),
+          };
+      const area = isRootLike ? window.innerWidth * window.innerHeight : visibleRectArea(rawRect);
+      out.push({ el, isRoot: isRootLike, canY, canX, rect, area });
+    }
+    out.sort((a, b) => b.area - a.area);
+    return out;
+  }
+
+  function scrollPaneLabel(pane) {
+    const arrows = pane.canY && pane.canX ? "↕↔" : pane.canY ? "↕" : "↔";
+    if (pane.isRoot) return `page (${arrows})`;
+    const tag = (pane.el.tagName || "div").toLowerCase();
+    const role =
+      pane.el.getAttribute &&
+      (pane.el.getAttribute("aria-label") || pane.el.getAttribute("role") || pane.el.id);
+    return role ? `<${tag} ${role}> (${arrows})` : `<${tag}> (${arrows})`;
+  }
+
+  function findScrollTarget(axis) {
+    const root = document.scrollingElement || document.documentElement || document.body;
+
+    // 1. Respect user-selected scroll pane (via `gs` or last click inside a pane).
+    if (state.activeScrollEl) {
+      if (state.activeScrollEl === root && isRootScrollable(axis)) return root;
+      if (isElementScrollable(state.activeScrollEl, axis)) return state.activeScrollEl;
+    }
+
+    // 2. If root document itself is genuinely scrollable (not overflow:hidden), use it.
+    if (isRootScrollable(axis) && root) return root;
+
+    // 3. Otherwise pick the largest visible scrollable container (e.g. Next.js/Shadcn <main>, Gmail list).
+    const list = collectScrollableContainers(axis);
+    return list.length > 0 ? list[0].el : root;
   }
 
   function scrollByDelta(dx, dy) {
     const target = findScrollTarget(dy !== 0 ? "y" : "x");
-    if (
-      !target ||
-      target === document.scrollingElement ||
-      target === document.documentElement ||
-      target === document.body
-    ) {
+    if (!target || target === document.scrollingElement) {
       window.scrollBy({ left: dx, top: dy, behavior: "auto" });
     } else {
       target.scrollBy({ left: dx, top: dy, behavior: "auto" });
@@ -271,11 +405,7 @@
 
   function scrollToEdge(edge) {
     const target = findScrollTarget("y");
-    const isRoot =
-      !target ||
-      target === document.scrollingElement ||
-      target === document.documentElement ||
-      target === document.body;
+    const isRoot = !target || target === document.scrollingElement;
 
     if (edge === "top") {
       if (isRoot) window.scrollTo({ top: 0, behavior: "auto" });
@@ -396,6 +526,12 @@
   function closePromptBar() {
     if (!hud) return;
     hud.cmdWrap.style.display = "none";
+    if (hud.cmdSuggest) {
+      hud.cmdSuggest.style.display = "none";
+      hud.cmdSuggest.replaceChildren();
+    }
+    state.cmdSuggestions.filtered = [];
+    state.cmdSuggestions.cursor = -1;
     hud.urlEl.style.display = "block";
     hud.cmdInput.blur();
     setMode(MODES.NORMAL);
@@ -403,6 +539,8 @@
 
   function openCommandBar(prefill = "") {
     openPromptBar(MODES.COMMAND, ":", prefill);
+    ipcSend({ type: "request_cmd_suggestions" });
+    if (typeof updateCmdSuggestions === "function") updateCmdSuggestions();
   }
 
   function openFindBar() {
@@ -498,6 +636,136 @@
       state.inspectorOpen = inspectorOpen;
     }
     renderTabs();
+  };
+
+  window.__VIM_AGENT_KEY__ = (key, opts) => {
+    const o = opts || {};
+    const target = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : window;
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: String(key || ""),
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: Boolean(o.ctrl),
+        metaKey: Boolean(o.meta),
+        shiftKey: Boolean(o.shift),
+        altKey: Boolean(o.alt),
+      })
+    );
+  };
+
+  window.__VIM_AGENT_EVAL__ = (reqId, code) => {
+    try {
+      const fn = new Function(String(code || ""));
+      const res = fn();
+      Promise.resolve(res)
+        .then((val) => {
+          let serialized = "null";
+          try {
+            serialized = JSON.stringify(val === undefined ? null : val);
+          } catch (_) {
+            serialized = JSON.stringify(String(val));
+          }
+          ipcSend({ type: "agent_eval_result", req_id: reqId, ok: true, value: serialized });
+        })
+        .catch((err) => {
+          ipcSend({
+            type: "agent_eval_result",
+            req_id: reqId,
+            ok: false,
+            value: String((err && err.message) || err),
+          });
+        });
+    } catch (err) {
+      ipcSend({
+        type: "agent_eval_result",
+        req_id: reqId,
+        ok: false,
+        value: String((err && err.message) || err),
+      });
+    }
+  };
+
+  window.__VIM_VOICE_STATUS__ = (open, status, level, secs) => {
+    if (!hud) mountHud();
+    state.voiceOpen = Boolean(open);
+    if (!hud || !hud.voicePill) return;
+    hud.voicePill.style.display = open ? "flex" : "none";
+    if (open) {
+      const m = Math.floor((secs || 0) / 60);
+      const s = String((secs || 0) % 60).padStart(2, "0");
+      hud.voiceTimer.textContent = `${m}:${s}`;
+      hud.voiceStatus.textContent = status || "Listening...";
+      const lv = Math.max(0, Math.min(1, Number(level) || 0));
+      const bars = hud.voiceBars.children;
+      const weights = [0.45, 0.75, 1.0, 0.85, 0.95, 0.65, 0.4];
+      for (let i = 0; i < bars.length; i++) {
+        const hPx = Math.max(3, Math.round(3 + lv * 16 * (weights[i % weights.length] || 0.7)));
+        bars[i].style.height = `${hPx}px`;
+      }
+    }
+  };
+
+  window.__VIM_VOICE_INSERT__ = (text) => {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const candidate =
+      (state.voiceTarget && state.voiceTarget.isConnected && isEditable(state.voiceTarget)
+        ? state.voiceTarget
+        : null) ||
+      (isEditable(getDeepActiveElement()) ? getDeepActiveElement() : null);
+    state.voiceTarget = null;
+
+    if (!candidate) {
+      const preview = clean.slice(0, 56);
+      showToast(`Voice copied: "${preview}${clean.length > 56 ? "…" : ""}"`, 3000);
+      return;
+    }
+
+    state.allowInsert = true;
+    candidate.focus && candidate.focus();
+    const tag = (candidate.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      const start = typeof candidate.selectionStart === "number" ? candidate.selectionStart : candidate.value.length;
+      const end = typeof candidate.selectionEnd === "number" ? candidate.selectionEnd : candidate.value.length;
+      const before = candidate.value.slice(0, start);
+      const after = candidate.value.slice(end);
+      const sep = before.length > 0 && !/\s$/.test(before) ? " " : "";
+      const nextVal = before + sep + clean + after;
+      const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(candidate, nextVal);
+      else candidate.value = nextVal;
+      const nextPos = before.length + sep.length + clean.length;
+      try { candidate.setSelectionRange(nextPos, nextPos); } catch (_) {}
+      candidate.dispatchEvent(new Event("input", { bubbles: true }));
+      candidate.dispatchEvent(new Event("change", { bubbles: true }));
+      setMode(MODES.INSERT);
+      showToast(`Voice inserted (${clean.length} chars)`, 2000);
+      return;
+    }
+
+    // ContentEditable (Slack, Gmail compose, Notion, Linear, WhatsApp Web)
+    try {
+      const ok = document.execCommand("insertText", false, clean);
+      if (!ok) {
+        candidate.textContent = (candidate.textContent || "") + (candidate.textContent ? " " : "") + clean;
+        candidate.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      setMode(MODES.INSERT);
+      showToast(`Voice inserted (${clean.length} chars)`, 2000);
+    } catch (_) {
+      showToast(`Voice copied to clipboard`, 2400);
+    }
+  };
+
+  window.__VIM_CMD_SUGGESTIONS__ = (items) => {
+    state.cmdSuggestions.all = Array.isArray(items) ? items : [];
+    if (state.mode === MODES.COMMAND && typeof updateCmdSuggestions === "function") {
+      updateCmdSuggestions();
+    }
   };
 
   window.__VIM_BROWSER_OPEN_CMD__ = (prefill) => {

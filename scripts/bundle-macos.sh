@@ -55,6 +55,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>VimBrowser uses your microphone for 100% offline local speech-to-text dictation (PT-BR &amp; EN).</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

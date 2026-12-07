@@ -626,6 +626,127 @@
         .hud-root[data-theme="light"] .help h3,
         .hud-root[data-theme="light"] .picker-title-head,
         .hud-root[data-theme="light"] .tab-count { color: #059669; }
+        .cmd-suggest {
+          display: none;
+          flex-direction: column;
+          background: rgba(13, 17, 26, 0.98);
+          border-top: 1px solid #1f2937;
+          max-height: 276px;
+          overflow-y: auto;
+          pointer-events: auto;
+        }
+        .cmd-sug-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 5px 12px;
+          border-left: 2px solid transparent;
+          cursor: pointer;
+          font-size: 11px;
+        }
+        .cmd-sug-row:hover { background: rgba(56, 189, 248, 0.08); }
+        .cmd-sug-row.selected {
+          background: rgba(52, 211, 153, 0.14);
+          border-left-color: #34d399;
+        }
+        .cmd-sug-badge {
+          flex: 0 0 auto;
+          min-width: 24px;
+          text-align: center;
+          padding: 1px 4px;
+          border-radius: 3px;
+          font-size: 10px;
+          font-weight: 700;
+        }
+        .cmd-sug-badge.qm { background: rgba(52, 211, 153, 0.18); color: #34d399; }
+        .cmd-sug-badge.bm { background: rgba(251, 191, 36, 0.18); color: #fbbf24; }
+        .cmd-sug-badge.hist { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+        .cmd-sug-title {
+          flex: 0 1 42%;
+          color: #e5e7eb;
+          font-weight: 600;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .cmd-sug-url {
+          flex: 1;
+          color: #64748b;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .cmd-sug-row.selected .cmd-sug-url { color: #94a3b8; }
+        .cmd-sug-foot {
+          padding: 3px 12px;
+          font-size: 10px;
+          color: #64748b;
+          border-top: 1px solid #161d2b;
+          background: rgba(9, 12, 18, 0.96);
+          display: flex;
+          justify-content: space-between;
+        }
+        .hud-root[data-theme="light"] .cmd-suggest {
+          background: rgba(255, 255, 255, 0.98);
+          border-top-color: #cbd5e1;
+        }
+        .hud-root[data-theme="light"] .cmd-sug-row.selected {
+          background: rgba(5, 150, 105, 0.12);
+          border-left-color: #059669;
+        }
+        .hud-root[data-theme="light"] .cmd-sug-title { color: #0f172a; }
+        .hud-root[data-theme="light"] .cmd-sug-url { color: #64748b; }
+        .hud-root[data-theme="light"] .cmd-sug-foot {
+          background: #f1f5f9;
+          border-top-color: #e2e8f0;
+          color: #64748b;
+        }
+        .voice-pill {
+          display: none;
+          position: fixed;
+          left: 50%;
+          bottom: 42px;
+          transform: translateX(-50%);
+          align-items: center;
+          gap: 10px;
+          padding: 8px 14px;
+          border-radius: 999px;
+          background: rgba(13, 17, 26, 0.96);
+          border: 1px solid #34d399;
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+          color: #e5e7eb;
+          font-size: 11px;
+          pointer-events: auto;
+          z-index: 2147483647;
+        }
+        .voice-dot {
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: #f43f5e;
+          box-shadow: 0 0 8px #f43f5e;
+        }
+        .voice-bars {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          height: 18px;
+        }
+        .voice-bars span {
+          width: 3px;
+          height: 4px;
+          border-radius: 2px;
+          background: #34d399;
+          transition: height 75ms ease-out;
+        }
+        .voice-timer { color: #38bdf8; font-weight: 700; min-width: 32px; }
+        .voice-status { color: #cbd5e1; white-space: nowrap; }
+        .hud-root[data-theme="light"] .voice-pill {
+          background: rgba(255, 255, 255, 0.98);
+          border-color: #059669;
+          color: #0f172a;
+        }
+        .hud-root[data-theme="light"] .voice-status { color: #334155; }
     `;
     shadow.appendChild(hudStyle);
 
@@ -656,6 +777,7 @@
       ["go / Ctrl+2", "2FA Quick-Fill side modal (Enter fill · Shift+Enter submit)"],
       ["g2 / gq / :otp", "Open OTP Vault / scan QR code on page to add 2FA"],
       ["yl / yy", "Copy link URL / copy current page URL"],
+      ["yt / yv", "Hint: copy text block / pick text to start VISUAL mode"],
       ["Ctrl-h / Ctrl-l", "Focus left tab sidebar / back to page"],
       ["Ctrl-j / Ctrl-k", "Focus bottom Inspector / back up to page"],
       ["Ctrl-b / :sb", "Toggle left tab sidebar"],
@@ -671,7 +793,7 @@
       ["J / K (gT/gt)", "Prev / next tab (in sidebar: reorder tabs)"],
       ["/  n  N", "Find in page / next / prev match"],
       ["v / V", "Visual mode (h/j/k/l/w/b/$/0/o, y=copy)"],
-      ["j / k / h / l", "Scroll (supports count, e.g. 5j)"],
+      ["j / k / h / l / gs", "Scroll (count: 5j) · gs cycles scrollable panes (main/sidebar/modal)"],
       ["d / u / gg / G", "Half-page down/up / top / bottom"],
       ["zi / zo / zz", "Zoom in / zoom out / reset zoom (also Cmd+/-/0)"],
       ["H / Ctrl-o", "History back (also Cmd+[)"],
@@ -681,6 +803,8 @@
       ["M / [ / ] / \\", "Video mute / speed -0.25x / +0.25x / 1x"],
       ["gv / gV / i", "Video fullscreen / PiP / PASS mode (all keys to site)"],
       ["gi / Esc / ?", "Focus input / NORMAL mode / toggle help"],
+      ["Ctrl+Space / :voice", "Offline Voice Dictation (PT-BR & EN) into any input/Slack/Gmail"],
+      ["Ctrl+Shift+Space / :assist", "Conversational Voice Assistant (scroll, click, confirm \"É esse?\")"],
     ];
 
     const hudRoot = h(
@@ -798,7 +922,26 @@
       ),
       h(
         "div",
+        { class: "voice-pill", id: "voicePill" },
+        h("span", { class: "voice-dot" }),
+        h(
+          "div",
+          { class: "voice-bars", id: "voiceBars" },
+          h("span"),
+          h("span"),
+          h("span"),
+          h("span"),
+          h("span"),
+          h("span"),
+          h("span")
+        ),
+        h("span", { class: "voice-timer", id: "voiceTimer" }, "0:00"),
+        h("span", { class: "voice-status", id: "voiceStatus" }, "Listening (PT/EN)...")
+      ),
+      h(
+        "div",
         { class: "dock" },
+        h("div", { class: "cmd-suggest", id: "cmdSuggest" }),
         h("div", { class: "tab-strip", id: "tabStrip" }),
         h(
           "div",
@@ -937,9 +1080,141 @@
       closePromptBar();
     });
 
+    const parseOpenCommand = (raw) => {
+      const m = raw.match(/^\s*(open|o|tabopen|tabnew|tn|t)\s+(.*)$/i);
+      if (!m) return null;
+      const cmd = m[1].toLowerCase();
+      return {
+        cmd,
+        isNewTab: cmd === "tabopen" || cmd === "tabnew" || cmd === "tn" || cmd === "t",
+        query: m[2].trim().toLowerCase(),
+      };
+    };
+
+    const renderCmdSuggestions = () => {
+      if (!hud || !hud.cmdSuggest) return;
+      const { filtered, cursor } = state.cmdSuggestions;
+      hud.cmdSuggest.replaceChildren();
+      if (state.mode !== MODES.COMMAND || filtered.length === 0) {
+        hud.cmdSuggest.style.display = "none";
+        return;
+      }
+      hud.cmdSuggest.style.display = "flex";
+      const parsed = parseOpenCommand(cmdInput.value);
+      const isNewTab = parsed ? parsed.isNewTab : false;
+
+      filtered.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = idx === cursor ? "cmd-sug-row selected" : "cmd-sug-row";
+        const badge = document.createElement("span");
+        badge.className = `cmd-sug-badge ${item.kind}`;
+        badge.textContent =
+          item.kind === "qm" ? `'${item.key || ""}` : item.kind === "bm" ? "★" : "↺";
+        const title = document.createElement("span");
+        title.className = "cmd-sug-title";
+        title.textContent = item.title || item.url;
+        const url = document.createElement("span");
+        url.className = "cmd-sug-url";
+        url.textContent = item.url;
+        row.appendChild(badge);
+        row.appendChild(title);
+        row.appendChild(url);
+        row.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          closePromptBar();
+          if (isNewTab) ipcSend({ type: "new_tab", url: item.url });
+          else ipcSend({ type: "navigate", url: item.url });
+        });
+        hud.cmdSuggest.appendChild(row);
+        if (idx === cursor && typeof row.scrollIntoView === "function") {
+          row.scrollIntoView({ block: "nearest" });
+        }
+      });
+
+      const foot = document.createElement("div");
+      foot.className = "cmd-sug-foot";
+      const left = document.createElement("span");
+      left.textContent =
+        cmdVimMode === "NORMAL"
+          ? "NORMAL · j/k move · Enter open · o new tab · i edit · Esc close"
+          : "Tab/↑↓ or Esc → j/k move · Enter open · ★ bookmark · 'k quickmark · ↺ history";
+      const right = document.createElement("span");
+      right.textContent = `${filtered.length} match${filtered.length === 1 ? "" : "es"}`;
+      foot.appendChild(left);
+      foot.appendChild(right);
+      hud.cmdSuggest.appendChild(foot);
+    };
+
+    updateCmdSuggestions = () => {
+      if (state.mode !== MODES.COMMAND) {
+        state.cmdSuggestions.filtered = [];
+        state.cmdSuggestions.cursor = -1;
+        renderCmdSuggestions();
+        return;
+      }
+      const parsed = parseOpenCommand(cmdInput.value);
+      if (!parsed) {
+        state.cmdSuggestions.filtered = [];
+        state.cmdSuggestions.cursor = -1;
+        renderCmdSuggestions();
+        return;
+      }
+      const q = parsed.query;
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const scored = [];
+      for (const item of state.cmdSuggestions.all) {
+        const titleL = (item.title || "").toLowerCase();
+        const urlL = (item.url || "").toLowerCase();
+        const hay = `${item.key || ""} ${titleL} ${urlL}`;
+        if (tokens.length > 0 && !tokens.every((t) => hay.includes(t))) continue;
+        let score = 0;
+        if (item.kind === "qm") score += 40;
+        else if (item.kind === "bm") score += 25;
+        if (q) {
+          if (urlL.includes(`://${q}`) || urlL.includes(`://www.${q}`)) score += 80;
+          else if (titleL.startsWith(q)) score += 60;
+          else if (titleL.includes(q)) score += 30;
+          else if (urlL.includes(q)) score += 20;
+        }
+        score += Math.min(20, item.visits || 0);
+        scored.push({ item, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      state.cmdSuggestions.filtered = scored.slice(0, 9).map((s) => s.item);
+      state.cmdSuggestions.cursor = -1;
+      renderCmdSuggestions();
+    };
+
+    const moveCmdSuggestion = (delta) => {
+      const list = state.cmdSuggestions.filtered;
+      if (list.length === 0) return false;
+      if (state.cmdSuggestions.cursor === -1) {
+        state.cmdSuggestions.cursor = delta > 0 ? 0 : list.length - 1;
+      } else {
+        state.cmdSuggestions.cursor =
+          (state.cmdSuggestions.cursor + delta + list.length) % list.length;
+      }
+      renderCmdSuggestions();
+      return true;
+    };
+
+    const openSelectedSuggestion = (forceNewTab) => {
+      const { filtered, cursor } = state.cmdSuggestions;
+      if (cursor < 0 || cursor >= filtered.length) return false;
+      const item = filtered[cursor];
+      const parsed = parseOpenCommand(cmdInput.value);
+      const newTab = forceNewTab || (parsed ? parsed.isNewTab : false);
+      closePromptBar();
+      if (newTab) ipcSend({ type: "new_tab", url: item.url });
+      else ipcSend({ type: "navigate", url: item.url });
+      return true;
+    };
+
     cmdInput.addEventListener("input", () => {
       if (state.mode === MODES.FIND) {
         runFind(cmdInput.value, true);
+      } else if (state.mode === MODES.COMMAND) {
+        updateCmdSuggestions();
       }
     });
 
@@ -962,6 +1237,15 @@
       cmdPending = "";
       cmdInput.dataset.vimMode = next;
       syncCmdBlock(cmdInput.selectionStart || 0);
+      if (
+        next === "NORMAL" &&
+        state.mode === MODES.COMMAND &&
+        state.cmdSuggestions.filtered.length > 0 &&
+        state.cmdSuggestions.cursor === -1
+      ) {
+        state.cmdSuggestions.cursor = 0;
+      }
+      renderCmdSuggestions();
     };
 
     cmdInput.addEventListener("focus", () => setCmdVimMode("INSERT"));
@@ -970,7 +1254,12 @@
       e.stopImmediatePropagation();
 
       if (cmdVimMode === "NORMAL") {
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.metaKey || e.altKey) return;
+        if (e.ctrlKey) {
+          if (e.key === "n" && moveCmdSuggestion(1)) { e.preventDefault(); return; }
+          if (e.key === "p" && moveCmdSuggestion(-1)) { e.preventDefault(); return; }
+          return;
+        }
         const key = e.key;
         if (key === "Shift") return;
         e.preventDefault();
@@ -981,12 +1270,34 @@
           cmdPending = "";
           cmdInput.value = "";
           syncCmdBlock(0);
+          updateCmdSuggestions();
           return;
         }
         cmdPending = "";
         if (key === "d") { cmdPending = "d"; return; }
 
         switch (key) {
+          case "j": case "ArrowDown":
+            moveCmdSuggestion(1);
+            return;
+          case "k": case "ArrowUp":
+            moveCmdSuggestion(-1);
+            return;
+          case "g":
+            if (state.cmdSuggestions.filtered.length > 0) {
+              state.cmdSuggestions.cursor = 0;
+              renderCmdSuggestions();
+            }
+            return;
+          case "G":
+            if (state.cmdSuggestions.filtered.length > 0) {
+              state.cmdSuggestions.cursor = state.cmdSuggestions.filtered.length - 1;
+              renderCmdSuggestions();
+            }
+            return;
+          case "o":
+            if (openSelectedSuggestion(true)) return;
+            return;
           case "i": setCmdVimMode("INSERT"); syncCmdBlock(pos); return;
           case "a": setCmdVimMode("INSERT"); syncCmdBlock(pos + 1); return;
           case "I": setCmdVimMode("INSERT"); syncCmdBlock(0); return;
@@ -1009,11 +1320,13 @@
             if (pos < val.length) {
               cmdInput.value = val.slice(0, pos) + val.slice(pos + 1);
               syncCmdBlock(pos);
+              updateCmdSuggestions();
             }
             return;
           case "D":
             cmdInput.value = val.slice(0, pos);
             syncCmdBlock(pos);
+            updateCmdSuggestions();
             return;
           case "Enter":
             if (state.mode === MODES.FIND) {
@@ -1023,7 +1336,7 @@
                 runFind(q, true);
                 if (state.find.ranges.length === 0) showToast(`Pattern not found: ${q}`, 2200, true);
               }
-            } else {
+            } else if (!openSelectedSuggestion(false)) {
               executeCommand(cmdInput.value);
             }
             return;
@@ -1041,7 +1354,7 @@
 
       if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
         e.preventDefault();
-        if (cmdInput.value.trim().length > 0) {
+        if (cmdInput.value.trim().length > 0 || state.cmdSuggestions.filtered.length > 0) {
           setCmdVimMode("NORMAL");
         } else {
           if (state.mode === MODES.FIND) {
@@ -1063,13 +1376,23 @@
               showToast(`Pattern not found: ${q}`, 2200, true);
             }
           }
-        } else {
+        } else if (!openSelectedSuggestion(false)) {
           executeCommand(cmdInput.value);
         }
         return;
       }
       if (state.mode === MODES.COMMAND) {
+        if (e.key === "Tab" && state.cmdSuggestions.filtered.length > 0) {
+          e.preventDefault();
+          moveCmdSuggestion(e.shiftKey ? -1 : 1);
+          return;
+        }
         if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+          if (state.cmdSuggestions.filtered.length > 0) {
+            e.preventDefault();
+            moveCmdSuggestion(-1);
+            return;
+          }
           if (state.cmdHistory.length === 0) return;
           e.preventDefault();
           if (state.cmdHistoryIdx === -1) {
@@ -1079,9 +1402,15 @@
           }
           cmdInput.value = state.cmdHistory[state.cmdHistoryIdx];
           cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+          updateCmdSuggestions();
           return;
         }
         if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+          if (state.cmdSuggestions.filtered.length > 0) {
+            e.preventDefault();
+            moveCmdSuggestion(1);
+            return;
+          }
           if (state.cmdHistoryIdx === -1) return;
           e.preventDefault();
           if (state.cmdHistoryIdx < state.cmdHistory.length - 1) {
@@ -1092,6 +1421,7 @@
             cmdInput.value = "";
           }
           cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+          updateCmdSuggestions();
         }
       }
     });
@@ -1106,6 +1436,7 @@
       modeEl: shadow.getElementById("mode"),
       urlEl: shadow.getElementById("url"),
       cmdWrap: shadow.getElementById("cmdWrap"),
+      cmdSuggest: shadow.getElementById("cmdSuggest"),
       cmdPrefix: shadow.getElementById("cmdPrefix"),
       cmdInput,
       toastEl: shadow.getElementById("toast"),
@@ -1130,6 +1461,10 @@
       pickerPrefix: shadow.getElementById("pickerPrefix"),
       pickerInput,
       pickerList: shadow.getElementById("pickerList"),
+      voicePill: shadow.getElementById("voicePill"),
+      voiceBars: shadow.getElementById("voiceBars"),
+      voiceTimer: shadow.getElementById("voiceTimer"),
+      voiceStatus: shadow.getElementById("voiceStatus"),
     };
     if (state.theme && hud.rootEl) {
       hud.rootEl.dataset.theme = state.theme;
@@ -1165,7 +1500,8 @@
   window.addEventListener("message", (ev) => {
     const data = ev.data;
     if (!data || data.__vimBrowserKey !== true) return;
-    window.focus();
+    // Do NOT call window.focus() here: blurring the active iframe immediately dismisses
+    // click-outside/blur popovers like Gmail's Account Switcher or Chrome promo card.
     handleKeyDown({
       key: data.key,
       ctrlKey: Boolean(data.ctrlKey),
@@ -1198,6 +1534,15 @@
       if (hud && (target === hud.host || hud.host.contains(target))) return;
       state.allowInsert = true;
       state.lastClickAt = Date.now();
+      // Track the clicked scrollable pane (e.g. side menu, modal, main content) so j/k scrolls it.
+      let cur = target;
+      while (cur && cur !== document && cur !== document.documentElement) {
+        if (cur.nodeType === 1 && isElementScrollable(cur, "y")) {
+          state.activeScrollEl = cur;
+          break;
+        }
+        cur = cur.parentElement;
+      }
     },
     true
   );
