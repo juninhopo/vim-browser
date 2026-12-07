@@ -195,3 +195,5 @@ cargo run -- https://news.ycombinator.com
   - [x] Native 1Password autofill integration (`g1` / `Ctrl+1` / `:1p` via `op` CLI + Touch ID — domain-matched login picker, auto-fills username + password + copies TOTP)
   - [ ] 1Password create & update logins directly from `vim-browser` (`op item create` / `op item edit`)
   - [ ] Built-in ad & tracker blocker, userscripts (`~/.config/vim-browser/scripts/*.js`), and WebExtension compatibility layer
+- [ ] **Phase 8** — Opt-in AI Agent / MCP Browser Bridge
+  - [ ] Local opt-in MCP / Unix socket bridge (`Settings → AI Agent Bridge`, off by default) allowing AI assistants (Claude Code, Codex, OpenCode, etc.) to drive your live `vim-browser` session with your authenticated cookies/tabs (navigate, inspect DOM, click hints, fill forms, take screenshots) with explicit user permission and per-domain guardrails
