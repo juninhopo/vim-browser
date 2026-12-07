@@ -131,6 +131,15 @@
           ipcSend({ type: "open_downloads" });
         }
         break;
+      case "otp":
+      case "2fa":
+      case "totp":
+        ipcSend({ type: "open_otp" });
+        break;
+      case "scan-qr":
+      case "qr":
+        startHints("scan_qr");
+        break;
       case "download":
         if (!arg) {
           ipcSend({ type: "open_downloads" });
@@ -343,6 +352,12 @@
         ipcSend({ type: "request_library", kind: "history" });
       } else if (seq === "gd") {
         ipcSend({ type: "open_downloads" });
+      } else if (seq === "g2") {
+        ipcSend({ type: "open_otp" });
+      } else if (seq === "go") {
+        ipcSend({ type: "request_otp_overlay" });
+      } else if (seq === "gq") {
+        startHints("scan_qr");
       } else if (seq === "gv") {
         videoToggleFullscreen();
       } else if (seq === "gV") {
@@ -706,6 +721,12 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         ipcSend({ type: "toggle_sidebar" });
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "request_otp_overlay" });
         return;
       }
     }

@@ -89,6 +89,7 @@ cargo run -- https://news.ycombinator.com
 | `yI` | Hint copy image URL |
 | `yl` | Hint copy link URL |
 | `gd` / `:downloads` | Open Vim Downloads Manager (`:dl <url>` downloads any URL) |
+| `g2` / `:otp` | Open OTP / 2FA Vault (macOS Keychain, Authenticator backup import, offline QR code & export) |
 
 ### Tabs & Left Sidebar
 
@@ -183,6 +184,11 @@ cargo run -- https://news.ycombinator.com
   - [x] Downloads manager (`:downloads` / `gd`, save images via `si` hint, native WebView downloads, reveal in Finder)
   - [x] Video sites support (YouTube, Twitch, streaming players: native fullscreen, `PASS` mode, direct Vim play/seek/mute/speed & native macOS Picture-in-Picture)
   - [x] Audio indicator & mute per tab (`🔊`/`🔇` + `m` in sidebar, works on background tabs)
-  - [ ] Private / incognito windows & multiple profiles
+  - [ ] Audio indicator & mute per tab (`🔊`/`🔇` + `m` in sidebar) — done; remaining: private / incognito windows, multiple profiles, and Passkeys / WebAuthn support (requires Apple Developer ID signing + entitlements)
   - [x] Native macOS `.app` bundle (`/Applications/VimBrowser.app`) & auto-update via GitHub Releases (`:update` / Settings + release workflow)
-- [ ] **Phase 7** — Extensions & Plugins (userscripts, WebExtension compatibility layer, Vim-first OTP/TOTP autofill, password manager integrations, and built-in ad & tracker blocking)
+- [ ] **Phase 7** — Extensions & Plugins
+  - [x] Built-in Vim-first OTP / 2FA Vault (`g2` / `:otp` — macOS Keychain storage, Authenticator `.txt`/JSON import, offline QR code for phone sync, `otpauth://` export)
+  - [x] Multi-path local & external HD backup (add multiple folders or `/Volumes/YourHD/...` paths; auto-backs up OTP + bookmarks + config the moment your HD is plugged in, zero cloud)
+  - [x] Screen QR Code Scanner (`gq` / `:scan-qr` — pick any QR code on screen via hints to auto-add 2FA account into Keychain + auto-backup!)
+  - [x] Compact right-side OTP Quick-Fill Overlay (`go` / `Ctrl+2` from `NORMAL` or `INSERT` — auto-matches site domain, `Enter` fills 2FA input, `Shift+Enter` fills & submits without leaving the page!)
+  - [ ] Built-in ad & tracker blocker, userscripts (`~/.config/vim-browser/scripts/*.js`), and WebExtension compatibility layer

@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OTP / 2FA Test Playground — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #090c12;
+      color: #e5e7eb;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 40px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      color: #34d399;
+    }
+    .sub {
+      margin: 6px 0 0 0;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .card {
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 13px;
+      color: #38bdf8;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .qr-wrap {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .qr-img {
+      width: 180px;
+      height: 180px;
+      background: #ffffff;
+      padding: 10px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+    .qr-meta {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .kv {
+      background: #090c12;
+      border: 1px solid #1e2738;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: #d1fae5;
+      word-break: break-all;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .input {
+      flex: 1;
+      min-width: 200px;
+      background: #090c12;
+      border: 1px solid #26354d;
+      border-radius: 7px;
+      color: #f9fafb;
+      font: inherit;
+      font-size: 20px;
+      letter-spacing: 0.2em;
+      padding: 10px 14px;
+      outline: none;
+    }
+    .input:focus {
+      border-color: #34d399;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid #26354d;
+      background: #141b29;
+      color: #e5e7eb;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 10px 16px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: #34d399; color: #34d399; }
+    .btn-primary {
+      background: #059669;
+      border-color: #10b981;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #047857; color: #ffffff; }
+    .result {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .result.ok {
+      display: block;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid #34d399;
+      color: #34d399;
+    }
+    .result.err {
+      display: block;
+      background: rgba(248, 113, 113, 0.14);
+      border: 1px solid #f87171;
+      color: #f87171;
+    }
+    .note {
+      font-size: 11px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <h1>OTP / 2FA Test Playground</h1>
+      <p class="sub">Test adding a 2FA secret to vim-browser (g2 → a or I) and verifying the 6-digit code below.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Scan this QR Code with vim-browser (press gq!)</h2>
+      <div class="qr-wrap">
+        <img class="qr-img" id="qrImg" alt="2FA QR Code" />
+        <div class="qr-meta">
+          <div class="kv">
+            <div><b>Issuer:</b> VimBrowserTest</div>
+            <div><b>Account:</b> test@vimbrowser.com</div>
+            <div><b>Base32 Secret:</b> <span id="secretVal">JBSWY3DPEHPK3PXP</span></div>
+          </div>
+          <div class="kv" id="uriVal">otpauth://totp/VimBrowserTest:test@vimbrowser.com?secret=JBSWY3DPEHPK3PXP&amp;issuer=VimBrowserTest</div>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn" id="copySecretBtn" type="button">Copy Secret</button>
+        <button class="btn" id="copyUriBtn" type="button">Copy otpauth:// URI</button>
+        <button class="btn" id="newSecretBtn" type="button">Generate New Secret</button>
+      </div>
+      <div class="note">Test flow: press <b>gq</b> → pick the QR code hint → automatically saved to macOS Keychain! Then press <b>g2</b> to copy the 6-digit code and verify below.</div>
+    </div>
+
+    <div class="card">
+      <h2>2. Enter your 6-digit 2FA code to verify</h2>
+      <form id="verifyForm" class="row">
+        <input
+          class="input"
+          id="codeInput"
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="8"
+          placeholder="000000"
+        />
+        <button class="btn btn-primary" type="submit">Verify Code</button>
+      </form>
+      <div class="result" id="resultBox"></div>
+      <div class="note" id="liveHint">Validates RFC 6238 TOTP locally in-browser (±30s clock skew allowed).</div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      let secret = "JBSWY3DPEHPK3PXP";
+
+      const secretVal = document.getElementById("secretVal");
+      const uriVal = document.getElementById("uriVal");
+      const qrImg = document.getElementById("qrImg");
+      const codeInput = document.getElementById("codeInput");
+      const resultBox = document.getElementById("resultBox");
+      const verifyForm = document.getElementById("verifyForm");
+
+      function currentUri() {
+        return `otpauth://totp/VimBrowserTest:test@vimbrowser.com?secret=${secret}&issuer=VimBrowserTest`;
+      }
+
+      function renderSecret() {
+        const uri = currentUri();
+        secretVal.textContent = secret;
+        uriVal.textContent = uri;
+        qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(uri)}`;
+        resultBox.className = "result";
+      }
+
+      function randomSecret(len = 16) {
+        const arr = new Uint8Array(len);
+        crypto.getRandomValues(arr);
+        let out = "";
+        for (const b of arr) out += ALPHABET[b % 32];
+        return out;
+      }
+
+      function base32ToBytes(str) {
+        let bits = 0;
+        let value = 0;
+        const out = [];
+        for (const ch of str.toUpperCase()) {
+          const idx = ALPHABET.indexOf(ch);
+          if (idx === -1) continue;
+          value = (value << 5) | idx;
+          bits += 5;
+          if (bits >= 8) {
+            bits -= 8;
+            out.push((value >>> bits) & 0xff);
+          }
+        }
+        return new Uint8Array(out);
+      }
+
+      function sha1(bytes) {
+        let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+        const bitLen = bytes.length * 8;
+        const msg = Array.from(bytes);
+        msg.push(0x80);
+        while (msg.length % 64 !== 56) msg.push(0);
+        const hi = Math.floor(bitLen / 0x100000000);
+        const lo = bitLen >>> 0;
+        msg.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+        msg.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+
+        const rol = (n, c) => ((n << c) | (n >>> (32 - c))) >>> 0;
+        const w = new Uint32Array(80);
+        for (let i = 0; i < msg.length; i += 64) {
+          for (let j = 0; j < 16; j++) {
+            w[j] = ((msg[i + j * 4] << 24) | (msg[i + j * 4 + 1] << 16) | (msg[i + j * 4 + 2] << 8) | msg[i + j * 4 + 3]) >>> 0;
+          }
+          for (let j = 16; j < 80; j++) w[j] = rol(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1);
+          let a = h0, b = h1, c = h2, d = h3, e = h4;
+          for (let j = 0; j < 80; j++) {
+            let f, k;
+            if (j < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+            else if (j < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+            else if (j < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+            else { f = b ^ c ^ d; k = 0xca62c1d6; }
+            const t = (rol(a, 5) + f + e + k + w[j]) >>> 0;
+            e = d; d = c; c = rol(b, 30); b = a; a = t;
+          }
+          h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+        }
+        const out = new Uint8Array(20);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, h0); dv.setUint32(4, h1); dv.setUint32(8, h2); dv.setUint32(12, h3); dv.setUint32(16, h4);
+        return out;
+      }
+
+      function hmacSha1(keyBytes, msgBytes) {
+        const k = new Uint8Array(64);
+        k.set(keyBytes.length > 64 ? sha1(keyBytes) : keyBytes);
+        const ipad = new Uint8Array(64);
+        const opad = new Uint8Array(64);
+        for (let i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+        const inner = new Uint8Array(64 + msgBytes.length);
+        inner.set(ipad); inner.set(msgBytes, 64);
+        const outer = new Uint8Array(84);
+        outer.set(opad); outer.set(sha1(inner), 64);
+        return sha1(outer);
+      }
+
+      function totpAt(sec, unixSecs) {
+        const keyBytes = base32ToBytes(sec);
+        const counter = Math.floor(unixSecs / 30);
+        const msg = new Uint8Array(8);
+        const view = new DataView(msg.buffer);
+        view.setUint32(0, Math.floor(counter / 0x100000000));
+        view.setUint32(4, counter >>> 0);
+        const sig = hmacSha1(keyBytes, msg);
+        const offset = sig[19] & 0x0f;
+        const bin =
+          ((sig[offset] & 0x7f) << 24) |
+          ((sig[offset + 1] & 0xff) << 16) |
+          ((sig[offset + 2] & 0xff) << 8) |
+          (sig[offset + 3] & 0xff);
+        return String(bin % 1000000).padStart(6, "0");
+      }
+
+      verifyForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const entered = codeInput.value.replace(/\s+/g, "");
+        const now = Math.floor(Date.now() / 1000);
+        const validCodes = [
+          totpAt(secret, now - 30),
+          totpAt(secret, now),
+          totpAt(secret, now + 30),
+        ];
+        if (entered.length === 6 && validCodes.includes(entered)) {
+          resultBox.className = "result ok";
+          resultBox.textContent = `✓ VERIFIED! "${entered}" matches the live TOTP code.`;
+        } else {
+          resultBox.className = "result err";
+          resultBox.textContent = `✕ Invalid code "${entered}". Check your vim-browser OTP vault (g2).`;
+        }
+      });
+
+      document.getElementById("copySecretBtn").addEventListener("click", () => {
+        navigator.clipboard.writeText(secret);
+      });
+      document.getElementById("copyUriBtn").addEventListener("click", () => {
+        navigator.clipboard.writeText(currentUri());
+      });
+      document.getElementById("newSecretBtn").addEventListener("click", () => {
+        secret = randomSecret(16);
+        renderSecret();
+      });
+
+      renderSecret();
+    })();
+  </script>
+</body>
+</html>

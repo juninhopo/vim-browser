@@ -60,6 +60,14 @@ pub struct BrowserConfig {
     pub block_autofocus: bool,
     #[serde(default = "default_true")]
     pub restore_session: bool,
+    #[serde(default = "default_ui_zoom")]
+    pub ui_zoom: f64,
+    #[serde(default)]
+    pub backup_paths: Vec<String>,
+}
+
+fn default_ui_zoom() -> f64 {
+    1.0
 }
 
 fn default_home_url() -> String {
@@ -87,6 +95,8 @@ impl Default for BrowserConfig {
             sidebar_visible: true,
             block_autofocus: true,
             restore_session: true,
+            ui_zoom: 1.0,
+            backup_paths: Vec::new(),
         }
     }
 }
@@ -120,9 +130,18 @@ pub struct StoreData {
     pub downloads: Vec<DownloadEntry>,
 }
 
+#[derive(Debug, Clone)]
+pub enum UndoItem {
+    Bookmark(Bookmark),
+    Quickmark(String, Quickmark),
+    History(HistoryEntry),
+    Download(DownloadEntry),
+}
+
 pub struct Store {
     path: PathBuf,
     pub data: StoreData,
+    undo_stack: Vec<UndoItem>,
 }
 
 fn now_secs() -> u64 {
@@ -147,7 +166,11 @@ impl Store {
             .ok()
             .and_then(|s| serde_json::from_str::<StoreData>(&s).ok())
             .unwrap_or_default();
-        Self { path, data }
+        Self {
+            path,
+            data,
+            undo_stack: Vec::new(),
+        }
     }
 
     pub fn save(&self) {
@@ -217,9 +240,9 @@ impl Store {
     }
 
     pub fn remove_bookmark(&mut self, url: &str) -> bool {
-        let before = self.data.bookmarks.len();
-        self.data.bookmarks.retain(|b| b.url != url);
-        if self.data.bookmarks.len() != before {
+        if let Some(pos) = self.data.bookmarks.iter().position(|b| b.url == url) {
+            let removed = self.data.bookmarks.remove(pos);
+            self.push_undo(UndoItem::Bookmark(removed));
             self.save();
             return true;
         }
@@ -239,7 +262,8 @@ impl Store {
     }
 
     pub fn remove_quickmark(&mut self, key: &str) -> bool {
-        if self.data.quickmarks.remove(key).is_some() {
+        if let Some(removed) = self.data.quickmarks.remove(key) {
+            self.push_undo(UndoItem::Quickmark(key.to_string(), removed));
             self.save();
             return true;
         }
@@ -251,13 +275,53 @@ impl Store {
     }
 
     pub fn remove_history(&mut self, url: &str) -> bool {
-        let before = self.data.history.len();
-        self.data.history.retain(|h| h.url != url);
-        if self.data.history.len() != before {
+        if let Some(pos) = self.data.history.iter().position(|h| h.url == url) {
+            let removed = self.data.history.remove(pos);
+            self.push_undo(UndoItem::History(removed));
             self.save();
             return true;
         }
         false
+    }
+
+    fn push_undo(&mut self, item: UndoItem) {
+        self.undo_stack.push(item);
+        if self.undo_stack.len() > 50 {
+            self.undo_stack.remove(0);
+        }
+    }
+
+    pub fn undo_last(&mut self) -> Option<(&'static str, String)> {
+        let item = self.undo_stack.pop()?;
+        let res = match item {
+            UndoItem::Bookmark(bm) => {
+                let title = bm.title.clone();
+                if !self.data.bookmarks.iter().any(|b| b.url == bm.url) {
+                    self.data.bookmarks.insert(0, bm);
+                }
+                ("bookmarks", format!("Restored bookmark: {title}"))
+            }
+            UndoItem::Quickmark(key, qm) => {
+                self.data.quickmarks.insert(key.clone(), qm);
+                ("bookmarks", format!("Restored quickmark '{key}"))
+            }
+            UndoItem::History(h) => {
+                let title = h.title.clone();
+                if !self.data.history.iter().any(|x| x.url == h.url) {
+                    self.data.history.insert(0, h);
+                }
+                ("history", format!("Restored history: {title}"))
+            }
+            UndoItem::Download(d) => {
+                let name = d.filename.clone();
+                if !self.data.downloads.iter().any(|x| x.id == d.id) {
+                    self.data.downloads.insert(0, d);
+                }
+                ("downloads", format!("Restored download entry: {name}"))
+            }
+        };
+        self.save();
+        Some(res)
     }
 
     pub fn clear_history(&mut self) -> usize {
@@ -354,9 +418,9 @@ impl Store {
     }
 
     pub fn remove_download(&mut self, id: u64) -> bool {
-        let before = self.data.downloads.len();
-        self.data.downloads.retain(|d| d.id != id);
-        if self.data.downloads.len() != before {
+        if let Some(pos) = self.data.downloads.iter().position(|d| d.id == id) {
+            let removed = self.data.downloads.remove(pos);
+            self.push_undo(UndoItem::Download(removed));
             self.save();
             return true;
         }
@@ -371,6 +435,75 @@ impl Store {
             self.save();
         }
         removed
+    }
+
+    pub fn add_backup_path(&mut self, raw: &str) -> bool {
+        let clean = raw.trim().to_string();
+        if clean.is_empty() || self.data.config.backup_paths.iter().any(|p| p == &clean) {
+            return false;
+        }
+        self.data.config.backup_paths.push(clean);
+        self.save();
+        true
+    }
+
+    pub fn remove_backup_path(&mut self, raw: &str) -> bool {
+        let before = self.data.config.backup_paths.len();
+        self.data.config.backup_paths.retain(|p| p != raw);
+        if self.data.config.backup_paths.len() != before {
+            self.save();
+            return true;
+        }
+        false
+    }
+
+    pub fn backup_paths_status(&self) -> Vec<BackupPathStatus> {
+        self.data
+            .config
+            .backup_paths
+            .iter()
+            .map(|p| BackupPathStatus {
+                path: p.clone(),
+                available: is_backup_path_available(p),
+            })
+            .collect()
+    }
+
+    /// Writes `vim-browser-data.json` and `vim-browser-otp-backup.txt` into a single target folder.
+    pub fn write_backup_to_path(&self, raw_path: &str, otp_lines: &str) -> Result<String, String> {
+        if !is_backup_path_available(raw_path) {
+            return Err(format!("path not mounted/available: {raw_path}"));
+        }
+        let dir = expand_user_path(raw_path);
+        fs::create_dir_all(&dir).map_err(|e| format!("mkdir failed ({raw_path}): {e}"))?;
+
+        if let Ok(json) = serde_json::to_string_pretty(&self.data) {
+            fs::write(dir.join("vim-browser-data.json"), json)
+                .map_err(|e| format!("write data failed: {e}"))?;
+        }
+        if !otp_lines.trim().is_empty() {
+            fs::write(dir.join("vim-browser-otp-backup.txt"), otp_lines)
+                .map_err(|e| format!("write otp failed: {e}"))?;
+        }
+        Ok(dir.display().to_string())
+    }
+
+    /// Runs backup across all currently available configured paths.
+    pub fn backup_all_available(&self, otp_lines: &str) -> (usize, usize, Vec<String>) {
+        let mut ok_count = 0usize;
+        let mut skipped = 0usize;
+        let mut errors = Vec::new();
+        for p in &self.data.config.backup_paths {
+            if !is_backup_path_available(p) {
+                skipped += 1;
+                continue;
+            }
+            match self.write_backup_to_path(p, otp_lines) {
+                Ok(_) => ok_count += 1,
+                Err(e) => errors.push(e),
+            }
+        }
+        (ok_count, skipped, errors)
     }
 
     pub fn path_display(&self) -> String {
@@ -550,6 +683,39 @@ fn collect_chrome_node(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupPathStatus {
+    pub path: String,
+    pub available: bool,
+}
+
+pub fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        PathBuf::from(home).join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+/// Checks if a backup destination is currently reachable:
+/// - For external drives (`/Volumes/<DriveName>/...`), requires `/Volumes/<DriveName>` to be mounted.
+/// - For local folders, requires the path or an existing parent directory to be present.
+pub fn is_backup_path_available(raw: &str) -> bool {
+    let p = expand_user_path(raw);
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("/Volumes/") {
+        if let Some(vol_name) = rest.split('/').next() {
+            if !vol_name.is_empty() {
+                return Path::new("/Volumes").join(vol_name).exists();
+            }
+        }
+        return false;
+    }
+    p.exists() || p.parent().map(|par| par.exists()).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Store, StoreData};
@@ -558,6 +724,7 @@ mod tests {
         Store {
             path: std::env::temp_dir().join("vim-browser-test-nonexistent-dir/data.json"),
             data: StoreData::default(),
+            undo_stack: Vec::new(),
         }
     }
 

@@ -1,6 +1,7 @@
 mod downloads;
 mod ipc;
 mod metrics;
+mod otp;
 mod storage;
 mod tabs;
 mod updater;
@@ -43,6 +44,7 @@ pub const SIDEBAR_HTML: &str = include_str!("ui/sidebar.html");
 pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
 pub const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 pub const DOWNLOADS_HTML: &str = include_str!("ui/downloads.html");
+pub const OTP_HTML: &str = include_str!("ui/otp.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOG_PATH: &str = "/tmp/vim-browser.log";
 
@@ -239,10 +241,19 @@ pub enum UserEvent {
         id: u64,
         res: Result<(std::path::PathBuf, u64), String>,
     },
+    QrDecoded(Result<String, String>),
+    CheckExternalDrives,
 }
 
 fn main() -> wry::Result<()> {
     let mut store = storage::Store::load();
+    let mut otp_vault = otp::OtpVault::load();
+    let mut mounted_backup_paths: std::collections::HashSet<String> = store
+        .backup_paths_status()
+        .into_iter()
+        .filter(|s| s.available)
+        .map(|s| s.path)
+        .collect();
     let cli_arg = std::env::args().nth(1);
     let raw_target = cli_arg
         .clone()
@@ -286,6 +297,7 @@ fn main() -> wry::Result<()> {
         &proxy,
         store.data.config.sidebar_visible,
         &store.data.config.theme,
+        store.data.config.ui_zoom,
     )?;
     let restored = if cli_arg.is_none() && store.data.config.restore_session {
         tab_manager
@@ -312,6 +324,14 @@ fn main() -> wry::Result<()> {
                         res: updater::check_for_updates(),
                         silent_if_current: true,
                     });
+                });
+                // Poll every 8s for newly-plugged external HDs (/Volumes/...) configured as backup paths.
+                let vol_proxy = proxy.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    if vol_proxy.send_event(UserEvent::CheckExternalDrives).is_err() {
+                        break;
+                    }
                 });
             }
             Event::WindowEvent {
@@ -442,12 +462,90 @@ fn main() -> wry::Result<()> {
                 }
                 tab_manager.push_downloads_if_open(&store);
             }
+            Event::UserEvent(UserEvent::QrDecoded(res)) => match res {
+                Ok(decoded) => {
+                    if decoded.starts_with("otpauth://") {
+                        match otp_vault.import_text_or_file(&decoded) {
+                            Ok(added) => {
+                                let otp_lines = otp_vault
+                                    .accounts
+                                    .iter()
+                                    .map(|a| a.to_otpauth_uri())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let (backed, _, _) = store.backup_all_available(&otp_lines);
+                                let msg = if added > 0 {
+                                    if backed > 0 {
+                                        format!("Added 2FA from QR & backed up to {backed} path(s) — press g2")
+                                    } else {
+                                        "Added 2FA account from QR to Keychain — press g2".to_string()
+                                    }
+                                } else {
+                                    "2FA account from QR already exists in Keychain".to_string()
+                                };
+                                tab_manager.toast_active(&msg, false);
+                                tab_manager.push_otp_if_open(
+                                    &otp_vault,
+                                    &store.backup_paths_status(),
+                                    Some(&msg),
+                                    false,
+                                );
+                            }
+                            Err(err) => {
+                                tab_manager.toast_active(&format!("QR OTP error: {err}"), true);
+                            }
+                        }
+                    } else {
+                        let _ = ipc::copy_text(&decoded);
+                        tab_manager.toast_active(
+                            &format!("QR copied: {}", decoded.chars().take(60).collect::<String>()),
+                            false,
+                        );
+                    }
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&format!("QR scan failed: {err}"), true);
+                }
+            },
+            Event::UserEvent(UserEvent::CheckExternalDrives) => {
+                let statuses = store.backup_paths_status();
+                let otp_lines = otp_vault
+                    .accounts
+                    .iter()
+                    .map(|a| a.to_otpauth_uri())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+
+                let mut newly_backed = Vec::new();
+                for st in &statuses {
+                    if st.available && !mounted_backup_paths.contains(&st.path) {
+                        mounted_backup_paths.insert(st.path.clone());
+                        if store.write_backup_to_path(&st.path, &otp_lines).is_ok() {
+                            newly_backed.push(st.path.clone());
+                        }
+                    } else if !st.available {
+                        mounted_backup_paths.remove(&st.path);
+                    }
+                }
+                if !newly_backed.is_empty() {
+                    let msg = format!("HD connected — auto-backed up to {}", newly_backed.join(", "));
+                    log_line(&msg);
+                    tab_manager.toast_active(&msg, false);
+                    tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                }
+            }
             Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
                 match &msg {
                     IpcMessage::RequestStats
+                    | IpcMessage::RequestOtp
+                    | IpcMessage::RequestOtpOverlay
                     | IpcMessage::UpdateMeta { .. }
                     | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
+                    IpcMessage::AddOtp { .. } | IpcMessage::ImportOtp { .. } => {
+                        // Never log OTP secrets to terminal or /tmp/vim-browser.log.
+                        log_line(&format!("ipc tab={tab_id} msg=OtpWrite(redacted)"));
+                    }
                     _ => log_line(&format!("ipc tab={tab_id} msg={msg:?}")),
                 }
                 match msg {
@@ -461,7 +559,32 @@ fn main() -> wry::Result<()> {
                         &store.data.config.home_url,
                     );
                     if let Some(wv) = tab_manager.active_webview() {
-                        if let Err(err) = wv.load_url(&target) {
+                        if let Some(file_path) = target.strip_prefix("file://") {
+                            match std::fs::read_to_string(file_path) {
+                                Ok(html) => {
+                                    if let Err(err) = wv.load_html(&html) {
+                                        eprintln!("failed to load local html {file_path}: {err}");
+                                    } else {
+                                        tab_manager.update_meta(
+                                            &window,
+                                            tab_id,
+                                            std::path::Path::new(file_path)
+                                                .file_name()
+                                                .and_then(|s| s.to_str())
+                                                .unwrap_or("Local File")
+                                                .to_string(),
+                                            target,
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    tab_manager.toast_active(
+                                        &format!("Cannot open file: {err}"),
+                                        true,
+                                    );
+                                }
+                            }
+                        } else if let Err(err) = wv.load_url(&target) {
                             eprintln!("failed to navigate to {target}: {err}");
                         }
                     }
@@ -569,6 +692,288 @@ fn main() -> wry::Result<()> {
                 IpcMessage::ClearDownloads => {
                     store.clear_downloads();
                     tab_manager.push_downloads_if_open(&store);
+                }
+                IpcMessage::OpenOtp => {
+                    if let Err(err) = tab_manager.open_otp_tab(&window, &proxy) {
+                        eprintln!("failed to open otp: {err}");
+                    } else {
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            None,
+                            false,
+                        );
+                    }
+                }
+                IpcMessage::RequestOtp => {
+                    tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        None,
+                        false,
+                    );
+                }
+                IpcMessage::RequestOtpOverlay => {
+                    tab_manager.push_otp_overlay_to_active(&otp_vault);
+                }
+                IpcMessage::AddOtp {
+                    issuer,
+                    account,
+                    secret,
+                } => match otp_vault.add_manual(&issuer, &account, &secret) {
+                    Ok(true) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let (backed, _, _) = store.backup_all_available(&otp_lines);
+                        let msg = if backed > 0 {
+                            format!("Saved to Keychain & auto-backed up to {backed} path(s)")
+                        } else {
+                            "Saved 2FA account to macOS Keychain".to_string()
+                        };
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    }
+                    Ok(false) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some("Account with this secret already exists"),
+                        true,
+                    ),
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::ImportOtp { input } => match otp_vault.import_text_or_file(&input) {
+                    Ok(n) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let (backed, _, _) = store.backup_all_available(&otp_lines);
+                        let msg = if backed > 0 {
+                            format!("Imported {n} 2FA accounts & auto-backed up to {backed} path(s)")
+                        } else {
+                            format!("Imported {n} new 2FA accounts into macOS Keychain")
+                        };
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        let msg = format!("Import failed: {err}");
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            true,
+                        );
+                    }
+                },
+                IpcMessage::RemoveOtp { id } => match otp_vault.remove(id) {
+                    Ok(true) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let _ = store.backup_all_available(&otp_lines);
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some("Removed 2FA account (press u to undo)"),
+                            false,
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::UndoOtp => match otp_vault.undo_remove() {
+                    Ok(Some(label)) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let _ = store.backup_all_available(&otp_lines);
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&format!("Restored 2FA account: {label}")),
+                            false,
+                        );
+                    }
+                    Ok(None) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some("Nothing to undo"),
+                        true,
+                    ),
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::UndoStore => match store.undo_last() {
+                    Some((kind, msg)) => {
+                        if kind == "downloads" {
+                            tab_manager.push_downloads_if_open(&store);
+                        } else {
+                            tab_manager.push_library_to_active(kind, &store.data);
+                        }
+                        tab_manager.toast_active(&msg, false);
+                    }
+                    None => {
+                        tab_manager.toast_active("Nothing to undo", true);
+                    }
+                },
+                IpcMessage::ShowOtpQr { id } => match otp_vault.qr_svg_for(id) {
+                    Ok((title, uri, svg)) => tab_manager.push_otp_qr(&title, &uri, &svg),
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::ExportOtpBackup => match otp_vault.export_backup_to_downloads() {
+                    Ok((path, count)) => {
+                        let msg = format!("Exported {count} accounts to {path}");
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    }
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::ScanQrImage { url, referer } => {
+                    tab_manager.toast_active("Scanning QR code...", false);
+                    let qr_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = otp::decode_qr_from_url(&url, referer.as_deref());
+                        let _ = qr_proxy.send_event(UserEvent::QrDecoded(res));
+                    });
+                }
+                IpcMessage::ScanQrBase64 { data_url } => {
+                    tab_manager.toast_active("Scanning QR code...", false);
+                    let qr_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = otp::decode_qr_from_data_url(&data_url);
+                        let _ = qr_proxy.send_event(UserEvent::QrDecoded(res));
+                    });
+                }
+                IpcMessage::AddBackupPath { path } => {
+                    if store.add_backup_path(&path) {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let msg = if storage::is_backup_path_available(&path) {
+                            mounted_backup_paths.insert(path.trim().to_string());
+                            match store.write_backup_to_path(&path, &otp_lines) {
+                                Ok(dest) => format!("Added & backed up immediately to {dest}"),
+                                Err(e) => format!("Added path, backup error: {e}"),
+                            }
+                        } else {
+                            format!("Added {path} (disconnected — will auto-backup when mounted)")
+                        };
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    } else {
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some("Path already added or empty"),
+                            true,
+                        );
+                    }
+                }
+                IpcMessage::RemoveBackupPath { path } => {
+                    store.remove_backup_path(&path);
+                    mounted_backup_paths.remove(&path);
+                    tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&format!("Removed backup path: {path}")),
+                        false,
+                    );
+                }
+                IpcMessage::RunBackupNow => {
+                    if store.data.config.backup_paths.is_empty() {
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some("Add at least one backup path first (press P)"),
+                            true,
+                        );
+                    } else {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let (ok, skipped, errs) = store.backup_all_available(&otp_lines);
+                        let (msg, is_err) = if !errs.is_empty() && ok == 0 {
+                            (format!("Backup failed: {}", errs.join("; ")), true)
+                        } else if ok == 0 {
+                            (
+                                format!("No backup destinations mounted right now ({skipped} disconnected)"),
+                                true,
+                            )
+                        } else if skipped > 0 {
+                            (
+                                format!("Backed up to {ok} location(s) ({skipped} disconnected HD skipped)"),
+                                false,
+                            )
+                        } else {
+                            (format!("Backed up to all {ok} location(s)!"), false)
+                        };
+                        tab_manager.toast_active(&msg, is_err);
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            is_err,
+                        );
+                    }
                 }
                 IpcMessage::UpdateMeta { title, url } => {
                     store.record_visit(&url, &title);
@@ -810,7 +1215,9 @@ fn main() -> wry::Result<()> {
                     });
                 }
                 IpcMessage::Zoom { delta } => {
-                    tab_manager.zoom_active(delta);
+                    let next_zoom = tab_manager.zoom_all(delta);
+                    store.data.config.ui_zoom = next_zoom;
+                    store.save();
                 }
                 IpcMessage::OpenDashboard => {
                     if let Err(err) = tab_manager.open_dashboard_tab(&window, &proxy) {

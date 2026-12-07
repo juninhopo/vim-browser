@@ -124,11 +124,143 @@
     refreshPickerVisible();
   }
 
+  function openOtpOverlay(entries) {
+    if (!hud) mountHud();
+    toggleHelp(false);
+    cancelHints(false);
+
+    const activeEl = getDeepActiveElement();
+    const rememberedInput = isEditable(activeEl) ? activeEl : null;
+
+    // Sort accounts so any issuer matching current hostname/title bubbles to #1.
+    const host = (window.location.hostname || "").toLowerCase();
+    const pageTitle = (document.title || "").toLowerCase();
+    const items = (Array.isArray(entries) ? entries : []).map((e) => {
+      const iss = (e.issuer || "").toLowerCase();
+      const acc = (e.account || "").toLowerCase();
+      let rank = 0;
+      if (iss && (host.includes(iss) || pageTitle.includes(iss))) rank = 2;
+      else if (acc && host.includes(acc)) rank = 1;
+      return {
+        kind: "otp",
+        id: e.id,
+        title: e.issuer || e.account || "Account",
+        account: e.issuer ? e.account || "" : "",
+        code: e.code || "",
+        remaining: e.remaining || 30,
+        badge: e.code ? `${e.code.slice(0, 3)} ${e.code.slice(3)}` : "------",
+        url: `${e.issuer ? (e.account ? e.account + " · " : "") : ""}${e.remaining || 30}s`,
+        rank,
+      };
+    });
+    items.sort((a, b) => b.rank - a.rank);
+
+    const sameOtp = state.picker && state.picker.kind === "otp";
+    const prevQuery = sameOtp ? state.picker.query : "";
+    const prevCursor = sameOtp ? state.picker.cursor : 0;
+
+    state.picker = {
+      kind: "otp",
+      items,
+      visible: [],
+      folderPath: [],
+      query: prevQuery,
+      searchScope: "all",
+      searching: false,
+      cursor: prevCursor,
+      pendingKey: "",
+      pendingTimer: null,
+      targetInput: sameOtp && state.picker.targetInput ? state.picker.targetInput : rememberedInput,
+    };
+
+    hud.pickerWrap.classList.add("otp-side");
+    hud.pickerInput.value = prevQuery;
+    hud.pickerInput.placeholder = "/ filter 2FA accounts · Enter fill · Shift+Enter fill & submit";
+    hud.pickerWrap.style.display = "flex";
+    setMode(MODES.PICKER);
+
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
+
+    hud.pickerInput.blur();
+    refreshPickerVisible();
+  }
+
+  function findBestOtpInput(preferred) {
+    if (preferred && document.contains(preferred) && isVisible(preferred)) {
+      return preferred;
+    }
+    const selectors = [
+      'input[autocomplete="one-time-code"]',
+      'input[name*="otp" i]',
+      'input[name*="totp" i]',
+      'input[name*="2fa" i]',
+      'input[id*="otp" i]',
+      'input[id*="code" i]',
+      'input[inputmode="numeric"]',
+      'input[type="text"]:not([disabled])',
+      'input[type="tel"]:not([disabled])',
+      'input[type="number"]:not([disabled])',
+    ];
+    for (const sel of selectors) {
+      for (const el of queryAllDeep(sel)) {
+        if (isVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  function fillOtpCodeIntoPage(code, targetInput, autoSubmit) {
+    ipcSend({ type: "copy_text", text: code });
+    const input = findBestOtpInput(targetInput);
+    if (!input) {
+      showToast(`Copied 2FA code ${code} (no input found on page)`);
+      return;
+    }
+
+    state.allowInsert = true;
+    input.focus();
+
+    // Use native value setter so React / Vue / Angular controlled inputs detect the change.
+    try {
+      const proto =
+        input.tagName === "TEXTAREA"
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(input, code);
+      else input.value = code;
+    } catch (_) {
+      input.value = code;
+    }
+
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    if (autoSubmit) {
+      const form = input.form || (input.closest && input.closest("form"));
+      if (form) {
+        setTimeout(() => {
+          if (typeof form.requestSubmit === "function") form.requestSubmit();
+          else form.submit();
+        }, 40);
+        showToast(`Filled & submitted 2FA code ${code}`);
+        return;
+      }
+    }
+    showToast(`Filled 2FA code ${code} (also copied)`);
+  }
+
   function closeLibraryPicker() {
     if (!hud) return;
     if (state.picker && state.picker.pendingTimer) {
       clearTimeout(state.picker.pendingTimer);
     }
+    hud.pickerWrap.classList.remove("otp-side");
     hud.pickerWrap.style.display = "none";
     hud.pickerInput.value = "";
     hud.pickerInput.blur();
@@ -247,6 +379,13 @@
     const item = state.picker.visible[state.picker.cursor];
     if (!item) return;
 
+    if (item.kind === "otp") {
+      const targetInput = state.picker.targetInput;
+      closeLibraryPicker();
+      fillOtpCodeIntoPage(item.code, targetInput, Boolean(newTab));
+      return;
+    }
+
     if (item.kind === "folder") {
       state.picker.folderPath = item.fullPath
         ? item.fullPath.slice()
@@ -287,6 +426,14 @@
     if (!state.picker) return;
     const item = state.picker.visible[state.picker.cursor];
     if (!item || item.kind === "folder") return;
+    state.picker.confirmDelete = item;
+    renderPicker();
+  }
+
+  function confirmDeletePickedItem() {
+    if (!state.picker || !state.picker.confirmDelete) return;
+    const item = state.picker.confirmDelete;
+    state.picker.confirmDelete = null;
     if (item.kind === "quickmark") {
       ipcSend({ type: "remove_quickmark", key: item.key });
     } else if (item.kind === "bookmark") {
@@ -294,11 +441,24 @@
     } else if (item.kind === "history") {
       ipcSend({ type: "remove_history", url: item.url });
     }
+    renderPicker();
   }
 
   function handlePickerKey(e) {
     if (!state.picker) return;
     if (state.picker.searching) return;
+
+    if (state.picker.confirmDelete) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "y" || e.key === "Y" || e.key === "Enter") {
+        confirmDeletePickedItem();
+      } else if (e.key === "n" || e.key === "N" || e.key === "Escape" || e.key === "q") {
+        state.picker.confirmDelete = null;
+        renderPicker();
+      }
+      return;
+    }
 
     if (e.metaKey || e.altKey) return;
     if (e.ctrlKey) {
@@ -393,6 +553,9 @@
       case "Backspace":
         goUpPickerFolder();
         break;
+      case "u":
+        ipcSend({ type: "undo_store" });
+        break;
       case "/":
         state.picker.searchScope = "dir";
         state.picker.searching = true;
@@ -444,9 +607,19 @@
       }
       hud.pickerPrefix.textContent =
         state.picker.searchScope === "all" || state.picker.usedFallback ? "ALL /" : "/";
+    } else if (state.picker.kind === "otp") {
+      hud.pickerTitle.textContent = isSearch ? "2FA QUICK FILL — SEARCH" : "2FA QUICK FILL (Enter fill · Shift+Enter submit)";
+      hud.pickerPrefix.textContent = "/";
     } else {
       hud.pickerTitle.textContent = isSearch ? "HISTORY — SEARCH" : "BROWSING HISTORY";
       hud.pickerPrefix.textContent = "/";
+    }
+
+    if (state.picker.confirmDelete) {
+      hud.pickerTitle.textContent = `DELETE "${(state.picker.confirmDelete.title || "").slice(0, 36)}"?  (y/Enter = yes · n/Esc = no)`;
+      hud.pickerTitle.style.color = "#f87171";
+    } else {
+      hud.pickerTitle.style.color = "";
     }
 
     hud.pickerCount.textContent = `${list.length} items`;
@@ -475,7 +648,7 @@
       if (item.kind === "folder") {
         badge.className = "picker-badge picker-badge-folder";
         badge.textContent = "▸ DIR";
-      } else if (item.kind === "quickmark") {
+      } else if (item.kind === "quickmark" || item.kind === "otp") {
         badge.className = "picker-badge picker-badge-qm";
         badge.textContent = item.badge || "";
       } else if (item.kind === "history") {

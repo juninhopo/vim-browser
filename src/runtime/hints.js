@@ -155,6 +155,12 @@
       addIfUnique(svg, svg.getBoundingClientRect(), { kind: "svg" });
     }
 
+    for (const canvas of queryAllDeep("canvas")) {
+      if (hud && hud.host.contains(canvas)) continue;
+      if (!isVisible(canvas, 40)) continue;
+      addIfUnique(canvas, canvas.getBoundingClientRect(), { kind: "canvas" });
+    }
+
     const all = queryAllDeep("div, figure, section, article, span, a, picture");
     for (const el of all) {
       if (hud && el === hud.host) continue;
@@ -381,6 +387,41 @@
         return;
       }
       ipcSend({ type: "save_image", url, referer: window.location.href });
+      return;
+    }
+
+    if (action === "scan_qr") {
+      showToast("Scanning QR code...", 1500);
+      if (meta.kind === "svg") {
+        svgToPngDataUrl(el)
+          .then((dataUrl) => ipcSend({ type: "scan_qr_base64", data_url: dataUrl }))
+          .catch((err) => showToast(`QR rasterize failed: ${err.message}`, 3000, true));
+        return;
+      }
+      if (meta.kind === "canvas") {
+        try {
+          const dataUrl = el.toDataURL("image/png");
+          ipcSend({ type: "scan_qr_base64", data_url: dataUrl });
+        } catch (err) {
+          showToast(`QR canvas read failed: ${err.message}`, 3000, true);
+        }
+        return;
+      }
+      const url = meta.url;
+      if (url.startsWith("data:")) {
+        ipcSend({ type: "scan_qr_base64", data_url: url });
+        return;
+      }
+      if (url.startsWith("blob:")) {
+        try {
+          const dataUrl = blobImgToPngDataUrl(el);
+          ipcSend({ type: "scan_qr_base64", data_url: dataUrl });
+        } catch (err) {
+          showToast(`QR blob read failed: ${err.message}`, 3000, true);
+        }
+        return;
+      }
+      ipcSend({ type: "scan_qr_image", url, referer: window.location.href });
     }
   }
 
@@ -446,6 +487,7 @@
     const isImageAction =
       action === "copy_image" ||
       action === "save_image" ||
+      action === "scan_qr" ||
       action === "open_image" ||
       action === "copy_image_url" ||
       action === "inspect_pick";

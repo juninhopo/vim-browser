@@ -72,6 +72,7 @@
     open_new_tab: "HINTS: NEW TAB",
     copy_image: "HINTS: COPY IMG",
     save_image: "HINTS: SAVE IMG",
+    scan_qr: "HINTS: SCAN QR",
     open_image: "HINTS: OPEN IMG",
     copy_image_url: "HINTS: IMG URL",
     copy_link_url: "HINTS: LINK URL",
@@ -541,5 +542,9 @@
 
   window.__VIM_BROWSER_PICKER__ = (kind, data) => {
     openLibraryPicker(kind, data);
+  };
+
+  window.__VIM_BROWSER_OTP_OVERLAY__ = (entries) => {
+    openOtpOverlay(entries);
   };
 

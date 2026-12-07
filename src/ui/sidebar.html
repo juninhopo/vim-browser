@@ -662,6 +662,9 @@
         }
 
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
           if (e.key === ",") {
             e.preventDefault();
             ipcSend({ type: "open_settings" });
@@ -778,6 +781,7 @@
             ipcSend({ type: "close_tab_at", index: state.cursor });
             break;
           case "X":
+          case "u":
             e.preventDefault();
             ipcSend({ type: "reopen_tab" });
             break;

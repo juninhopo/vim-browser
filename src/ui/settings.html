@@ -444,6 +444,16 @@
         </div>
       </div>
 
+      <div class="row" data-item="open_otp">
+        <div class="row-info">
+          <div class="row-label">OTP / 2FA Vault (macOS Keychain)</div>
+          <div class="row-desc">Manage 6-digit TOTP codes, import Authenticator backups, show QR codes &amp; export (g2 / :otp)</div>
+        </div>
+        <div class="control">
+          <span class="pill">Open</span>
+        </div>
+      </div>
+
       <div class="row" data-item="open_monitor">
         <div class="row-info">
           <div class="row-label">Open System Monitor</div>
@@ -794,12 +804,23 @@
           openImportModal();
           return;
         }
+        if (item === "open_otp") {
+          ipcSend({ type: "open_otp" });
+          return;
+        }
         if (item === "open_monitor") {
           ipcSend({ type: "open_dashboard" });
           return;
         }
         if (item === "clear_history") {
-          ipcSend({ type: "clear_history" });
+          if (state.confirmClearHistory) {
+            state.confirmClearHistory = false;
+            ipcSend({ type: "clear_history" });
+          } else {
+            state.confirmClearHistory = true;
+            showBanner("Press Enter again to CONFIRM clearing all browsing history (or Esc to cancel)", true);
+          }
+          return;
         }
       }
 
@@ -970,6 +991,9 @@
         }
 
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
           if (e.key === "w") {
             e.preventDefault();
             ipcSend({ type: "close_tab" });
@@ -1009,8 +1033,16 @@
             e.preventDefault();
             activateCurrent();
             break;
-          case "q":
           case "Escape":
+            e.preventDefault();
+            if (state.confirmClearHistory) {
+              state.confirmClearHistory = false;
+              showBanner("Cancelled");
+            } else {
+              ipcSend({ type: "close_tab" });
+            }
+            break;
+          case "q":
             e.preventDefault();
             ipcSend({ type: "close_tab" });
             break;

@@ -8,11 +8,12 @@ use wry::{
 };
 
 use crate::{
-    DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, RUNTIME_JS, SETTINGS_HTML,
-    SIDEBAR_HTML, UserEvent,
+    DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, OTP_HTML, RUNTIME_JS,
+    SETTINGS_HTML, SIDEBAR_HTML, UserEvent,
     downloads,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
+    otp::OtpVault,
     storage::{SavedSession, SavedTab, Store},
 };
 
@@ -87,6 +88,7 @@ pub struct Tab {
     pub is_dashboard: bool,
     pub is_settings: bool,
     pub is_downloads: bool,
+    pub is_otp: bool,
     pub pinned: bool,
     pub playing_audio: bool,
     pub muted: bool,
@@ -100,6 +102,7 @@ pub struct TabManager {
     sidebar_visible: bool,
     sidebar_focused: bool,
     sidebar_width: f64,
+    ui_zoom: f64,
     inspector: WebView,
     inspector_open: bool,
     inspector_focused: bool,
@@ -118,7 +121,9 @@ impl TabManager {
         proxy: &EventLoopProxy<UserEvent>,
         sidebar_visible: bool,
         theme: &str,
+        ui_zoom: f64,
     ) -> wry::Result<Self> {
+        let ui_zoom = ui_zoom.clamp(0.7, 2.5);
         let session_token = generate_session_token();
 
         let sidebar_token = session_token.clone();
@@ -185,6 +190,7 @@ impl TabManager {
             sidebar_visible,
             sidebar_focused: false,
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
+            ui_zoom,
             inspector,
             inspector_open: false,
             inspector_focused: false,
@@ -301,13 +307,24 @@ impl TabManager {
         let tab_token = self.session_token.clone();
         let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
-        let webview = WebViewBuilder::new()
-            .with_url(&target)
+        let mut builder = WebViewBuilder::new()
             .with_user_agent(BROWSER_USER_AGENT)
             .with_bounds(bounds)
             .with_visible(activate)
             .with_initialization_script(runtime_js)
-            .with_initialization_script(INSPECTOR_JS)
+            .with_initialization_script(INSPECTOR_JS);
+
+        if let Some(file_path) = target.strip_prefix("file://") {
+            if let Ok(html) = std::fs::read_to_string(file_path) {
+                builder = builder.with_html(html);
+            } else {
+                builder = builder.with_url(&target);
+            }
+        } else {
+            builder = builder.with_url(&target);
+        }
+
+        let webview = builder
             .with_download_started_handler(move |url, dest| {
                 let suggested = dest
                     .file_name()
@@ -372,10 +389,11 @@ impl TabManager {
                 is_dashboard: false,
                 is_settings: false,
                 is_downloads: false,
+                is_otp: false,
                 pinned,
                 playing_audio: false,
                 muted: false,
-                zoom: 1.0,
+                zoom: self.ui_zoom,
             },
         );
 
@@ -437,7 +455,7 @@ impl TabManager {
         let mut saved_active = 0usize;
 
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if tab.is_dashboard || tab.is_settings || tab.is_downloads {
+            if tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp {
                 continue;
             }
             if !tab.url.starts_with("http://") && !tab.url.starts_with("https://") {
@@ -533,7 +551,11 @@ impl TabManager {
         if idx >= self.tabs.len() {
             return;
         }
-        if self.tabs[idx].is_dashboard || self.tabs[idx].is_settings || self.tabs[idx].is_downloads {
+        if self.tabs[idx].is_dashboard
+            || self.tabs[idx].is_settings
+            || self.tabs[idx].is_downloads
+            || self.tabs[idx].is_otp
+        {
             self.toast_active("System tabs cannot be pinned", true);
             return;
         }
@@ -575,7 +597,12 @@ impl TabManager {
         let was_active = index == self.active;
         let removed = self.tabs.remove(index);
         let _ = removed.webview.set_visible(false);
-        if !removed.is_dashboard && !removed.is_settings && !removed.is_downloads && !removed.url.is_empty() {
+        if !removed.is_dashboard
+            && !removed.is_settings
+            && !removed.is_downloads
+            && !removed.is_otp
+            && !removed.url.is_empty()
+        {
             self.closed_urls.push(removed.url);
             if self.closed_urls.len() > 30 {
                 self.closed_urls.remove(0);
@@ -871,11 +898,13 @@ impl TabManager {
 
     pub fn handle_ready(&mut self, tab_id: usize) {
         if tab_id == SIDEBAR_TAB_ID {
+            let _ = self.sidebar.zoom(self.ui_zoom);
             self.apply_theme_to_webview(&self.sidebar);
             self.broadcast_tabs();
             return;
         }
         if tab_id == INSPECTOR_TAB_ID {
+            let _ = self.inspector.zoom(self.ui_zoom);
             self.apply_theme_to_webview(&self.inspector);
             self.sync_inspector_focus();
             if self.inspector_open {
@@ -885,6 +914,7 @@ impl TabManager {
         }
 
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
+            let _ = tab.webview.zoom(self.ui_zoom);
             self.apply_theme_to_webview(&tab.webview);
         }
 
@@ -942,10 +972,15 @@ impl TabManager {
                 FRAME_INSET_LOGICAL
             };
             let page_top = FRAME_INSET_LOGICAL;
+            let z = self
+                .tabs
+                .get(self.active)
+                .map(|t| t.zoom)
+                .unwrap_or(self.ui_zoom);
 
             let loc = NSPoint {
-                x: page_left + page_x,
-                y: win_h - (page_top + page_y),
+                x: page_left + page_x * z,
+                y: win_h - (page_top + page_y * z),
             };
 
             unsafe {
@@ -995,19 +1030,23 @@ impl TabManager {
         }
     }
 
-    pub fn zoom_active(&mut self, delta: f64) {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
-            return;
-        };
+    pub fn zoom_all(&mut self, delta: f64) -> f64 {
         if delta == 0.0 {
-            tab.zoom = 1.0;
+            self.ui_zoom = 1.0;
         } else {
-            tab.zoom = ((tab.zoom + delta) * 10.0).round() / 10.0;
-            tab.zoom = tab.zoom.clamp(0.5, 3.0);
+            self.ui_zoom = ((self.ui_zoom + delta) * 10.0).round() / 10.0;
+            self.ui_zoom = self.ui_zoom.clamp(0.7, 2.5);
         }
-        let pct = (tab.zoom * 100.0).round() as u32;
-        let _ = tab.webview.zoom(tab.zoom);
-        self.toast_active(&format!("Zoom: {pct}%"), false);
+        let z = self.ui_zoom;
+        let _ = self.sidebar.zoom(z);
+        let _ = self.inspector.zoom(z);
+        for tab in &mut self.tabs {
+            tab.zoom = z;
+            let _ = tab.webview.zoom(z);
+        }
+        let pct = (z * 100.0).round() as u32;
+        self.toast_active(&format!("App Zoom: {pct}%"), false);
+        z
     }
 
     pub fn toast_active(&self, message: &str, is_error: bool) {
@@ -1177,10 +1216,11 @@ impl TabManager {
             is_dashboard: true,
             is_settings: false,
             is_downloads: false,
+            is_otp: false,
             pinned: false,
             playing_audio: false,
             muted: false,
-            zoom: 1.0,
+            zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -1355,10 +1395,11 @@ impl TabManager {
             is_dashboard: false,
             is_settings: true,
             is_downloads: false,
+            is_otp: false,
             pinned: false,
             playing_audio: false,
             muted: false,
-            zoom: 1.0,
+            zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -1470,10 +1511,11 @@ impl TabManager {
             is_dashboard: false,
             is_settings: false,
             is_downloads: true,
+            is_otp: false,
             pinned: false,
             playing_audio: false,
             muted: false,
-            zoom: 1.0,
+            zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
         self.sidebar_focused = false;
@@ -1496,6 +1538,131 @@ impl TabManager {
         if let Ok(json) = serde_json::to_string(&store.data.downloads) {
             let script = format!(
                 "window.__DOWNLOADS_UPDATE__ && window.__DOWNLOADS_UPDATE__({json});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn open_otp_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) -> wry::Result<()> {
+        if let Some(existing_idx) = self.tabs.iter().position(|t| t.is_otp) {
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            self.switch_to(window, existing_idx);
+            if let Some(tab) = self.tabs.get(existing_idx) {
+                let _ = tab.webview.focus();
+            }
+            return Ok(());
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let bounds = self.page_rect(window);
+        let tab_proxy = proxy.clone();
+        let otp_token = self.session_token.clone();
+        let otp_html = OTP_HTML.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
+
+        let webview = WebViewBuilder::new()
+            .with_html(otp_html)
+            .with_bounds(bounds)
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                match parse_ipc(body, &otp_token) {
+                    Ok(msg) => {
+                        let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
+                    }
+                    Err(err) => {
+                        eprintln!("rejected otp ipc message: {err}");
+                    }
+                }
+            })
+            .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
+
+        if let Some(prev) = self.tabs.get(self.active) {
+            let _ = prev.webview.set_visible(false);
+        }
+
+        self.tabs.push(Tab {
+            id,
+            webview,
+            title: "OTP / 2FA".to_string(),
+            url: "vim-browser://otp".to_string(),
+            open_cmd_on_load: false,
+            is_dashboard: false,
+            is_settings: false,
+            is_downloads: false,
+            is_otp: true,
+            pinned: false,
+            playing_audio: false,
+            muted: false,
+            zoom: self.ui_zoom,
+        });
+        self.active = self.tabs.len() - 1;
+        self.sidebar_focused = false;
+        self.inspector_focused = false;
+
+        if let Some(tab) = self.tabs.get(self.active) {
+            let _ = tab.webview.set_visible(true);
+            let _ = tab.webview.focus();
+        }
+
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        Ok(())
+    }
+
+    pub fn push_otp_if_open(
+        &self,
+        vault: &OtpVault,
+        backup_paths: &[crate::storage::BackupPathStatus],
+        notice: Option<&str>,
+        is_err: bool,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_otp) else {
+            return;
+        };
+        let entries = vault.live_entries();
+        if let (Ok(e_json), Ok(b_json), Ok(n_json)) = (
+            serde_json::to_string(&entries),
+            serde_json::to_string(backup_paths),
+            serde_json::to_string(&notice),
+        ) {
+            let script = format!(
+                "window.__OTP_UPDATE__ && window.__OTP_UPDATE__({e_json}, {b_json}, {n_json}, {is_err});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_otp_overlay_to_active(&self, vault: &OtpVault) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        let entries = vault.live_entries();
+        if let Ok(json) = serde_json::to_string(&entries) {
+            let script = format!(
+                "window.__VIM_BROWSER_OTP_OVERLAY__ && window.__VIM_BROWSER_OTP_OVERLAY__({json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_otp_qr(&self, title: &str, uri: &str, svg: &str) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_otp) else {
+            return;
+        };
+        if let (Ok(t_json), Ok(u_json), Ok(s_json)) = (
+            serde_json::to_string(title),
+            serde_json::to_string(uri),
+            serde_json::to_string(svg),
+        ) {
+            let script = format!(
+                "window.__OTP_QR__ && window.__OTP_QR__({t_json}, {u_json}, {s_json});"
             );
             let _ = tab.webview.evaluate_script(&script);
         }

@@ -232,6 +232,10 @@
     }
     html[data-theme="light"] thead th { background: #eef2f6; color: #475569; border-color: #cbd5e1; }
     html[data-theme="light"] tbody tr { border-color: #e2e8f0; }
+    html[data-theme="light"] tbody tr.selected {
+      background: rgba(5, 150, 105, 0.14);
+      outline: 1px solid #059669;
+    }
     html[data-theme="light"] .tab-title,
     html[data-theme="light"] .card-value { color: #0f172a; }
     html[data-theme="light"] .card-value.accent { color: #0284c7; }
@@ -479,6 +483,14 @@
         }
 
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
+          if (e.key === ",") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+            return;
+          }
           if (e.key === "t" && !e.shiftKey) {
             e.preventDefault();
             ipcSend({ type: "new_tab", url: null, open_cmd: false });
@@ -507,6 +519,21 @@
             e.preventDefault();
             state.cursor = 0;
             render();
+            return;
+          }
+          if (key === ",") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+            return;
+          }
+          if (key === "2") {
+            e.preventDefault();
+            ipcSend({ type: "open_otp" });
+            return;
+          }
+          if (key === "d") {
+            e.preventDefault();
+            ipcSend({ type: "open_downloads" });
             return;
           }
         }

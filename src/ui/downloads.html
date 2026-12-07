@@ -155,7 +155,7 @@
 <body>
   <div class="page">
     <div class="topbar">
-      <h1>VIM-BROWSER — DOWNLOADS</h1>
+      <h1 id="topTitle">VIM-BROWSER — DOWNLOADS</h1>
       <span class="topbar-sub" id="dirLabel">~/Downloads</span>
     </div>
 
@@ -181,10 +181,12 @@
       const IPC_TOKEN = "__VIM_IPC_TOKEN__";
       const listEl = document.getElementById("list");
       const countLabel = document.getElementById("countLabel");
+      const topTitle = document.getElementById("topTitle");
 
       const state = {
         items: [],
         cursor: 0,
+        confirmAction: null, // null | { kind: "remove", id, name } | { kind: "clear" }
         pendingKey: "",
         pendingTimer: null,
       };
@@ -207,6 +209,16 @@
       function render() {
         if (state.cursor >= state.items.length) {
           state.cursor = Math.max(0, state.items.length - 1);
+        }
+        if (state.confirmAction) {
+          topTitle.style.color = "#f87171";
+          topTitle.textContent =
+            state.confirmAction.kind === "clear"
+              ? "CLEAR FINISHED DOWNLOADS?  (y/Enter = confirm · n/Esc = cancel)"
+              : `REMOVE "${state.confirmAction.name}"?  (y/Enter = confirm · n/Esc = cancel)`;
+        } else {
+          topTitle.style.color = "";
+          topTitle.textContent = "VIM-BROWSER — DOWNLOADS";
         }
         countLabel.textContent = `${state.items.length} items`;
         listEl.innerHTML = "";
@@ -281,6 +293,14 @@
           return;
         }
         if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
+          if (e.key === ",") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+            return;
+          }
           if (e.key === "w") {
             e.preventDefault();
             ipcSend({ type: "close_tab" });
@@ -298,6 +318,21 @@
         const key = e.key;
         const cur = state.items[state.cursor];
 
+        if (state.confirmAction) {
+          e.preventDefault();
+          if (key === "y" || key === "Y" || key === "Enter") {
+            const act = state.confirmAction;
+            state.confirmAction = null;
+            if (act.kind === "clear") ipcSend({ type: "clear_downloads" });
+            else ipcSend({ type: "remove_download", id: act.id });
+            render();
+          } else if (key === "n" || key === "N" || key === "Escape" || key === "q") {
+            state.confirmAction = null;
+            render();
+          }
+          return;
+        }
+
         const clearPending = () => {
           state.pendingKey = "";
           if (state.pendingTimer) {
@@ -313,9 +348,19 @@
             e.preventDefault();
             state.cursor = 0;
             render();
+          } else if (seq === "g,") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+          } else if (seq === "g2") {
+            e.preventDefault();
+            ipcSend({ type: "open_otp" });
+          } else if (seq === "gm") {
+            e.preventDefault();
+            ipcSend({ type: "open_dashboard" });
           } else if (seq === "dd" && cur) {
             e.preventDefault();
-            ipcSend({ type: "remove_download", id: cur.id });
+            state.confirmAction = { kind: "remove", id: cur.id, name: cur.filename || "download" };
+            render();
           }
           return;
         }
@@ -372,11 +417,21 @@
             break;
           case "x":
             e.preventDefault();
-            if (cur) ipcSend({ type: "remove_download", id: cur.id });
+            if (cur) {
+              state.confirmAction = { kind: "remove", id: cur.id, name: cur.filename || "download" };
+              render();
+            }
+            break;
+          case "u":
+            e.preventDefault();
+            ipcSend({ type: "undo_store" });
             break;
           case "c":
             e.preventDefault();
-            ipcSend({ type: "clear_downloads" });
+            if (state.items.length > 0) {
+              state.confirmAction = { kind: "clear" };
+              render();
+            }
             break;
           case "q":
           case "Escape":

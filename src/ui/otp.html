@@ -1,0 +1,1287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>OTP / 2FA — vim-browser</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #090c12;
+      color: #e5e7eb;
+      overflow: hidden;
+    }
+    .page {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 20px 24px 16px 24px;
+      gap: 12px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #1b2333;
+      padding-bottom: 12px;
+      gap: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: #34d399;
+      letter-spacing: 0.04em;
+    }
+    .topbar-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid #26354d;
+      background: #101521;
+      color: #cbd5e1;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: #34d399; color: #34d399; }
+    .btn-primary { background: #059669; border-color: #10b981; color: #ecfdf5; }
+    .btn-primary:hover { background: #047857; color: #ffffff; }
+    .banner {
+      display: none;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+      font-size: 12px;
+    }
+    .banner.err {
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #f87171;
+    }
+    .drive-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 7px;
+      font-size: 11px;
+    }
+    .drive-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .drive-status {
+      color: #94a3b8;
+      font-weight: 600;
+    }
+    .drive-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .backup-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .b-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #090c12;
+      border: 1px solid #1e2738;
+      color: #cbd5e1;
+      font-size: 11px;
+    }
+    .b-pill.ready { border-color: rgba(52, 211, 153, 0.45); }
+    .b-dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+    .b-pill.ready .b-dot { background: #34d399; }
+    .b-rm {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #64748b;
+      cursor: pointer;
+      font: inherit;
+      padding: 0 2px;
+    }
+    .b-rm:hover { color: #f87171; }
+    .filter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 7px;
+    }
+    .filter-wrap.active { border-color: #34d399; }
+    .filter-prefix { color: #38bdf8; font-weight: 700; }
+    .filter-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #f9fafb;
+      font: inherit;
+      font-size: 12px;
+    }
+    .list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 14px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .row:hover { background: #131926; }
+    .row.selected {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.13);
+    }
+    .meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .issuer {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f3f4f6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .account {
+      font-size: 11px;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .code-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .code {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #34d399;
+    }
+    .timer-box {
+      width: 56px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+    }
+    .timer-txt {
+      font-size: 10px;
+      color: #94a3b8;
+    }
+    .timer-txt.low { color: #f87171; }
+    .timer-bar {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: #1e2738;
+      overflow: hidden;
+    }
+    .timer-fill {
+      height: 100%;
+      background: #34d399;
+      transition: width 350ms linear;
+    }
+    .timer-fill.low { background: #f87171; }
+    .empty {
+      padding: 36px 18px;
+      text-align: center;
+      color: #64748b;
+      font-size: 12px;
+      background: #0f141f;
+      border: 1px solid #1e2738;
+      border-radius: 8px;
+      line-height: 1.7;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+      border-top: 1px solid #1b2333;
+      padding-top: 10px;
+    }
+    .footer kbd { color: #34d399; font-weight: 700; font-family: inherit; }
+    .footer-keys { display: flex; gap: 12px; flex-wrap: wrap; }
+    .modal-bg {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 12, 18, 0.78);
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: min(500px, 92vw);
+      background: #0d111a;
+      border: 1px solid #26354d;
+      border-radius: 10px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.78);
+    }
+    .modal h2 {
+      margin: 0;
+      font-size: 13px;
+      color: #34d399;
+      letter-spacing: 0.05em;
+    }
+    .modal p {
+      margin: 0;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .field {
+      width: 100%;
+      background: #090c12;
+      border: 1px solid #26354d;
+      border-radius: 6px;
+      color: #f9fafb;
+      font: inherit;
+      font-size: 12px;
+      padding: 8px 10px;
+      outline: none;
+    }
+    .field:focus {
+      border-color: #34d399;
+      caret-color: #34d399;
+    }
+    .field[data-vim-mode="NORMAL"] {
+      border-color: #38bdf8;
+      caret-color: transparent;
+    }
+    .field[data-vim-mode="NORMAL"]::selection {
+      background: #34d399;
+      color: #090c12;
+    }
+    textarea.field { min-height: 110px; resize: vertical; }
+    .modal-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .modal-mode {
+      font-size: 10px;
+      color: #64748b;
+    }
+    .modal-mode b {
+      color: #34d399;
+    }
+    .modal-btns {
+      display: flex;
+      gap: 8px;
+    }
+    .btn.kbd-focus {
+      outline: 2px solid #34d399;
+      outline-offset: 2px;
+    }
+    .qr-box {
+      display: flex;
+      justify-content: center;
+      padding: 16px;
+      background: #ffffff;
+      border-radius: 8px;
+    }
+    .qr-box svg {
+      width: 240px;
+      height: 240px;
+      display: block;
+    }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .topbar,
+    html[data-theme="light"] .footer { border-color: #e2e8f0; }
+    html[data-theme="light"] .topbar h1,
+    html[data-theme="light"] .code,
+    html[data-theme="light"] .footer kbd { color: #059669; }
+    html[data-theme="light"] .row,
+    html[data-theme="light"] .drive-bar,
+    html[data-theme="light"] .filter-wrap,
+    html[data-theme="light"] .empty,
+    html[data-theme="light"] .modal,
+    html[data-theme="light"] .btn {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .row:hover {
+      background: #f1f5f9;
+    }
+    html[data-theme="light"] .row.selected {
+      background: rgba(5, 150, 105, 0.14);
+      border-color: #059669;
+      box-shadow: inset 3px 0 0 #059669;
+    }
+    html[data-theme="light"] .b-pill {
+      background: #f1f5f9;
+      border-color: #cbd5e1;
+      color: #334155;
+    }
+    html[data-theme="light"] .b-pill.ready {
+      background: #ecfdf5;
+      border-color: #059669;
+      color: #065f46;
+    }
+    html[data-theme="light"] .btn-primary { background: #059669; color: #ffffff; border-color: #059669; }
+    html[data-theme="light"] .issuer { color: #0f172a; }
+    html[data-theme="light"] .field,
+    html[data-theme="light"] .filter-input { background: #f8fafc; color: #0f172a; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="topbar">
+      <h1>VIM-BROWSER — OTP / 2FA VAULT (macOS Keychain)</h1>
+      <div class="topbar-actions">
+        <button class="btn" id="addBtn" type="button">+ Add (a)</button>
+        <button class="btn btn-primary" id="importBtn" type="button">Import Backup (I)</button>
+        <button class="btn" id="exportBtn" type="button">Export Backup (E)</button>
+      </div>
+    </div>
+
+    <div class="banner" id="banner"></div>
+
+    <div class="drive-bar">
+      <div class="drive-head">
+        <span class="drive-status" id="backupSummary">Local Backup Paths (auto-backups external HDs when plugged in)</span>
+        <div class="drive-actions">
+          <button class="btn" id="addPathBtn" type="button">+ Add Path (P)</button>
+          <button class="btn btn-primary" id="runBackupBtn" type="button">Backup Now (B)</button>
+        </div>
+      </div>
+      <div class="backup-pills" id="backupPills"></div>
+    </div>
+
+    <div class="filter-wrap" id="filterWrap">
+      <span class="filter-prefix">/</span>
+      <input class="filter-input" id="filterInput" type="text" placeholder="Press / to filter OTP accounts..." spellcheck="false" autocomplete="off" />
+    </div>
+
+    <div class="list" id="list"></div>
+
+    <div class="footer">
+      <div class="footer-keys">
+        <span><kbd>j/k</kbd> move</span>
+        <span><kbd>Enter/y</kbd> copy code</span>
+        <span><kbd>Q</kbd> show QR</span>
+        <span><kbd>Y</kbd> copy URI</span>
+        <span><kbd>a</kbd> add</span>
+        <span><kbd>I</kbd> import</span>
+        <span><kbd>B</kbd> backup</span>
+        <span><kbd>dd</kbd> del</span>
+        <span><kbd>u</kbd> undo</span>
+        <span><kbd>q</kbd> close</span>
+      </div>
+      <span id="countLabel">0 accounts</span>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div class="modal-bg" id="confirmModal">
+    <div class="modal">
+      <h2 style="color:#f87171;">CONFIRM DELETE</h2>
+      <p id="confirmText">Delete this 2FA account?</p>
+      <div class="modal-actions">
+        <span class="modal-mode"><b>y / Enter</b> confirm · <b>n / Esc</b> cancel</span>
+        <div class="modal-btns">
+          <button class="btn" id="confirmNoBtn" type="button">Cancel (n)</button>
+          <button class="btn btn-primary" id="confirmYesBtn" type="button" style="background:#dc2626;border-color:#ef4444;">Delete (y)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Modal -->
+  <div class="modal-bg" id="qrModal">
+    <div class="modal">
+      <h2 id="qrTitle">SCAN QR CODE</h2>
+      <p>Scan with Google Authenticator, 1Password, Apple Passwords, or any TOTP app to duplicate this account.</p>
+      <div class="qr-box" id="qrBox"></div>
+      <div class="modal-actions">
+        <button class="btn" id="qrCopyUriBtn" type="button">Copy otpauth:// URI</button>
+        <button class="btn btn-primary" id="qrCloseBtn" type="button">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Modal -->
+  <div class="modal-bg" id="importModal">
+    <div class="modal">
+      <h2>IMPORT OTP BACKUP</h2>
+      <p>Paste a file path (e.g. ~/Downloads/authenticator.txt) OR paste otpauth://totp/... lines / Authenticator.cc JSON backup directly:</p>
+      <textarea class="field" id="importField" placeholder="~/Downloads/authenticator.txt  OR  otpauth://totp/GitHub:user?secret=..."></textarea>
+      <div class="modal-actions">
+        <span class="modal-mode" id="importModeHint"><b>INSERT</b> · Esc normal · ⌘Enter import</span>
+        <div class="modal-btns">
+          <button class="btn" id="importCancelBtn" type="button">Cancel (q)</button>
+          <button class="btn btn-primary" id="importSubmitBtn" type="button">Import (Enter)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Local / External HD Backup Path Modal -->
+  <div class="modal-bg" id="pathModal">
+    <div class="modal">
+      <h2>ADD LOCAL / EXTERNAL HD BACKUP PATH</h2>
+      <p>Enter any local folder (e.g. ~/Backups/vim-browser) or external HD path (e.g. /Volumes/MeuHD/vim-browser-backup). External HDs auto-backup the moment you plug them in:</p>
+      <input class="field" id="pathInput" type="text" placeholder="/Volumes/MeuHD/vim-browser-backup  OR  ~/Backups/vim-browser" />
+      <div class="modal-actions">
+        <span class="modal-mode" id="pathModeHint"><b>INSERT</b> · Esc normal · Enter save</span>
+        <div class="modal-btns">
+          <button class="btn" id="pathCancelBtn" type="button">Cancel (q)</button>
+          <button class="btn btn-primary" id="pathSaveBtn" type="button">Add &amp; Backup</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Manual Modal -->
+  <div class="modal-bg" id="addModal">
+    <div class="modal">
+      <h2>ADD OTP ACCOUNT</h2>
+      <input class="field" id="addIssuer" type="text" placeholder="Service / Issuer (e.g. GitHub, AWS, Cloudflare)" />
+      <input class="field" id="addAccount" type="text" placeholder="Account / Email (optional)" />
+      <input class="field" id="addSecret" type="text" placeholder="Base32 Secret Key (e.g. JBSWY3DPEHPK3PXP)" />
+      <div class="modal-actions">
+        <span class="modal-mode" id="addModeHint"><b>INSERT</b> · Esc normal · ⌘Enter save</span>
+        <div class="modal-btns">
+          <button class="btn" id="addCancelBtn" type="button">Cancel (q)</button>
+          <button class="btn btn-primary" id="addSubmitBtn" type="button">Save to Keychain</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const IPC_TOKEN = "__VIM_IPC_TOKEN__";
+      const listEl = document.getElementById("list");
+      const banner = document.getElementById("banner");
+      const countLabel = document.getElementById("countLabel");
+      const filterWrap = document.getElementById("filterWrap");
+      const filterInput = document.getElementById("filterInput");
+
+      const qrModal = document.getElementById("qrModal");
+      const qrTitle = document.getElementById("qrTitle");
+      const qrBox = document.getElementById("qrBox");
+      const qrCopyUriBtn = document.getElementById("qrCopyUriBtn");
+      const qrCloseBtn = document.getElementById("qrCloseBtn");
+
+      const importModal = document.getElementById("importModal");
+      const importField = document.getElementById("importField");
+      const importCancelBtn = document.getElementById("importCancelBtn");
+      const importSubmitBtn = document.getElementById("importSubmitBtn");
+
+      const addModal = document.getElementById("addModal");
+      const addIssuer = document.getElementById("addIssuer");
+      const addAccount = document.getElementById("addAccount");
+      const addSecret = document.getElementById("addSecret");
+      const addCancelBtn = document.getElementById("addCancelBtn");
+      const addSubmitBtn = document.getElementById("addSubmitBtn");
+
+      const backupSummary = document.getElementById("backupSummary");
+      const backupPills = document.getElementById("backupPills");
+      const addPathBtn = document.getElementById("addPathBtn");
+      const runBackupBtn = document.getElementById("runBackupBtn");
+      const pathModal = document.getElementById("pathModal");
+      const pathInput = document.getElementById("pathInput");
+      const pathCancelBtn = document.getElementById("pathCancelBtn");
+      const pathSaveBtn = document.getElementById("pathSaveBtn");
+
+      const confirmModal = document.getElementById("confirmModal");
+      const confirmText = document.getElementById("confirmText");
+      const confirmNoBtn = document.getElementById("confirmNoBtn");
+      const confirmYesBtn = document.getElementById("confirmYesBtn");
+
+      const state = {
+        items: [],
+        filtered: [],
+        backupPaths: [],
+        cursor: 0,
+        searching: false,
+        modal: null, // null | "qr" | "import" | "add" | "path" | "confirm"
+        modalInsert: false,
+        pendingDeleteId: null,
+        qrUri: "",
+        pendingKey: "",
+        pendingTimer: null,
+      };
+
+      function ipcSend(payload) {
+        try {
+          if (window.ipc && typeof window.ipc.postMessage === "function") {
+            window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
+          }
+        } catch (_) {}
+      }
+
+      function showBanner(msg, isErr = false) {
+        banner.textContent = msg;
+        banner.classList.toggle("err", Boolean(isErr));
+        banner.style.display = "block";
+      }
+
+      function fmtCode(code) {
+        if (!code || code.length !== 6) return code || "------";
+        return `${code.slice(0, 3)} ${code.slice(3)}`;
+      }
+
+      function applyFilter() {
+        const q = filterInput.value.trim().toLowerCase();
+        state.filtered = q
+          ? state.items.filter(
+              (it) =>
+                (it.issuer || "").toLowerCase().includes(q) ||
+                (it.account || "").toLowerCase().includes(q)
+            )
+          : state.items;
+        if (state.cursor >= state.filtered.length) {
+          state.cursor = Math.max(0, state.filtered.length - 1);
+        }
+      }
+
+      function render() {
+        applyFilter();
+        countLabel.textContent = `${state.filtered.length} accounts`;
+        filterWrap.classList.toggle("active", state.searching);
+        listEl.innerHTML = "";
+
+        if (state.filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.innerHTML =
+            state.items.length === 0
+              ? "No 2FA accounts in Keychain yet.<br/>Press <b>I</b> to import an Authenticator backup file or <b>a</b> to add manually."
+              : "No matching OTP accounts.";
+          listEl.appendChild(empty);
+          return;
+        }
+
+        state.filtered.forEach((it, idx) => {
+          const row = document.createElement("div");
+          row.className = idx === state.cursor ? "row selected" : "row";
+
+          const pct = Math.max(0, Math.min(100, Math.round((it.remaining / (it.period || 30)) * 100)));
+          const isLow = it.remaining <= 5;
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const iss = document.createElement("div");
+          iss.className = "issuer";
+          iss.textContent = it.issuer || it.account || "Account";
+          const acc = document.createElement("div");
+          acc.className = "account";
+          acc.textContent = it.issuer ? it.account || "" : "";
+          meta.appendChild(iss);
+          meta.appendChild(acc);
+
+          const wrap = document.createElement("div");
+          wrap.className = "code-wrap";
+          const codeEl = document.createElement("span");
+          codeEl.className = "code";
+          codeEl.textContent = fmtCode(it.code);
+
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "btn";
+          qrBtn.textContent = "QR";
+          qrBtn.title = "Show QR code for phone (Q)";
+          qrBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            ipcSend({ type: "show_otp_qr", id: it.id });
+          });
+
+          const timerBox = document.createElement("div");
+          timerBox.className = "timer-box";
+          timerBox.innerHTML = `<span class="timer-txt${isLow ? " low" : ""}">${it.remaining}s</span><div class="timer-bar"><div class="timer-fill${isLow ? " low" : ""}" style="width:${pct}%"></div></div>`;
+
+          wrap.appendChild(codeEl);
+          wrap.appendChild(qrBtn);
+          wrap.appendChild(timerBox);
+
+          row.appendChild(meta);
+          row.appendChild(wrap);
+          row.addEventListener("click", () => {
+            state.cursor = idx;
+            copyCurrentCode();
+            render();
+          });
+          listEl.appendChild(row);
+          if (idx === state.cursor) row.scrollIntoView({ block: "nearest" });
+        });
+      }
+
+      function copyCurrentCode() {
+        const cur = state.filtered[state.cursor];
+        if (!cur) return;
+        ipcSend({ type: "copy_text", text: cur.code });
+        showBanner(`Copied ${cur.issuer || cur.account}: ${cur.code}`);
+      }
+
+      function closeModals() {
+        state.modal = null;
+        state.modalInsert = false;
+        state.pendingDeleteId = null;
+        qrModal.classList.remove("open");
+        importModal.classList.remove("open");
+        addModal.classList.remove("open");
+        pathModal.classList.remove("open");
+        confirmModal.classList.remove("open");
+        importField.blur();
+        addIssuer.blur();
+        addAccount.blur();
+        addSecret.blur();
+        pathInput.blur();
+      }
+
+      const confirmTitle = confirmModal.querySelector("h2");
+      let confirmCallback = null;
+
+      function askConfirm(title, message, btnText, isDanger, onConfirm) {
+        closeModals();
+        state.modal = "confirm";
+        confirmCallback = onConfirm;
+        confirmTitle.textContent = title;
+        confirmTitle.style.color = isDanger ? "#f87171" : "#fbbf24";
+        confirmText.textContent = message;
+        confirmYesBtn.textContent = btnText;
+        confirmYesBtn.style.background = isDanger ? "#dc2626" : "#059669";
+        confirmYesBtn.style.borderColor = isDanger ? "#ef4444" : "#10b981";
+        confirmModal.classList.add("open");
+      }
+
+      function askConfirmDelete(item) {
+        if (!item) return;
+        const label = item.issuer ? `${item.issuer}${item.account ? " — " + item.account : ""}` : item.account;
+        askConfirm(
+          "CONFIRM DELETE",
+          `Delete 2FA account "${label}"? (You can restore it with u)`,
+          "Delete (y)",
+          true,
+          () => ipcSend({ type: "remove_otp", id: item.id })
+        );
+      }
+
+      function askConfirmExport() {
+        askConfirm(
+          "CONFIRM UNENCRYPTED EXPORT",
+          "Export all 2FA secrets as plain otpauth:// lines to ~/Downloads/vim-browser-otp-backup.txt? Delete the file after moving it to a safe place.",
+          "Export (y)",
+          false,
+          () => ipcSend({ type: "export_otp_backup" })
+        );
+      }
+
+      function confirmDeleteNow() {
+        const cb = confirmCallback;
+        confirmCallback = null;
+        closeModals();
+        if (cb) cb();
+      }
+
+      confirmNoBtn.addEventListener("click", closeModals);
+      confirmYesBtn.addEventListener("click", confirmDeleteNow);
+
+      function openPathModal() {
+        closeModals();
+        state.modal = "path";
+        pathInput.value = "";
+        pathModal.classList.add("open");
+        pathInput.focus();
+      }
+
+      function renderBackupPaths() {
+        const paths = state.backupPaths || [];
+        backupPills.innerHTML = "";
+        if (paths.length === 0) {
+          backupSummary.textContent = "Local Backup Paths: none yet (press P to add local folder or /Volumes/YourHD/...)";
+          return;
+        }
+        const ready = paths.filter((p) => p.available).length;
+        backupSummary.textContent = `Local Backup Paths: ${ready}/${paths.length} ready (external HDs auto-backup on plug-in)`;
+        for (const p of paths) {
+          const pill = document.createElement("span");
+          pill.className = p.available ? "b-pill ready" : "b-pill";
+          const dot = document.createElement("span");
+          dot.className = "b-dot";
+          const txt = document.createElement("span");
+          txt.textContent = p.available ? p.path : `${p.path} (disconnected)`;
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "b-rm";
+          rm.textContent = "×";
+          rm.title = "Remove backup path";
+          rm.addEventListener("click", () => ipcSend({ type: "remove_backup_path", path: p.path }));
+          pill.appendChild(dot);
+          pill.appendChild(txt);
+          pill.appendChild(rm);
+          backupPills.appendChild(pill);
+        }
+      }
+
+      const importModeHint = document.getElementById("importModeHint");
+      const pathModeHint = document.getElementById("pathModeHint");
+      const addModeHint = document.getElementById("addModeHint");
+
+      function setModalInsert(isInsert) {
+        state.modalInsert = isInsert;
+        importSubmitBtn.classList.toggle("kbd-focus", state.modal === "import" && !isInsert);
+        pathSaveBtn.classList.toggle("kbd-focus", state.modal === "path" && !isInsert);
+        addSubmitBtn.classList.toggle("kbd-focus", state.modal === "add" && !isInsert);
+        if (importModeHint) {
+          importModeHint.innerHTML = isInsert
+            ? "<b>INSERT</b> · Esc normal · ⌘Enter import"
+            : "<b>NORMAL</b> · Enter import · i edit · q/Esc cancel";
+        }
+        if (pathModeHint) {
+          pathModeHint.innerHTML = isInsert
+            ? "<b>INSERT</b> · Esc normal · Enter save"
+            : "<b>NORMAL</b> · Enter save · i edit · q/Esc cancel";
+        }
+        if (addModeHint) {
+          addModeHint.innerHTML = isInsert
+            ? "<b>INSERT</b> · Esc normal · ⌘Enter save"
+            : "<b>NORMAL</b> · Enter save · i edit · q/Esc cancel";
+        }
+      }
+
+      function submitActiveModal() {
+        if (state.modal === "import") {
+          const val = importField.value.trim();
+          closeModals();
+          if (val) ipcSend({ type: "import_otp", input: val });
+        } else if (state.modal === "path") {
+          const val = pathInput.value.trim();
+          closeModals();
+          if (val) ipcSend({ type: "add_backup_path", path: val });
+        } else if (state.modal === "add") {
+          const issuer = addIssuer.value.trim();
+          const account = addAccount.value.trim();
+          const secret = addSecret.value.trim();
+          closeModals();
+          if (secret) ipcSend({ type: "add_otp", issuer, account, secret });
+        }
+      }
+
+      function focusActiveModalInput() {
+        setModalInsert(true);
+        if (state.modal === "import") importField.focus();
+        else if (state.modal === "path") pathInput.focus();
+        else if (state.modal === "add") addIssuer.focus();
+      }
+
+      function attachVimEditor(el, onSubmit, onClose) {
+        let mode = "INSERT";
+        let pending = "";
+
+        const syncBlockCursor = (pos) => {
+          const clamped = Math.max(0, Math.min(el.value.length, pos));
+          if (mode === "NORMAL") {
+            if (clamped < el.value.length && el.value[clamped] !== "\n") {
+              el.setSelectionRange(clamped, clamped + 1);
+            } else if (clamped > 0 && el.value[clamped - 1] !== "\n") {
+              el.setSelectionRange(clamped - 1, clamped);
+            } else {
+              el.setSelectionRange(clamped, clamped);
+            }
+          } else {
+            el.setSelectionRange(clamped, clamped);
+          }
+        };
+
+        const setElMode = (next) => {
+          mode = next;
+          pending = "";
+          el.dataset.vimMode = mode;
+          setModalInsert(mode === "INSERT");
+          syncBlockCursor(el.selectionStart || 0);
+        };
+
+        const lineBounds = (text, pos) => {
+          const start = text.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+          let end = text.indexOf("\n", pos);
+          if (end === -1) end = text.length;
+          return { start, end };
+        };
+
+        el.addEventListener("focus", () => setElMode("INSERT"));
+
+        el.addEventListener("keydown", (e) => {
+          e.stopImmediatePropagation();
+
+          if (mode === "INSERT") {
+            if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+              e.preventDefault();
+              setElMode("NORMAL");
+              return;
+            }
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey || el.tagName === "INPUT")) {
+              e.preventDefault();
+              onSubmit();
+            }
+            return;
+          }
+
+          // NORMAL mode inside the input/textarea: real Vim text editing motions!
+          if (e.metaKey || e.ctrlKey || e.altKey) {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              onSubmit();
+            }
+            return;
+          }
+
+          const key = e.key;
+          if (key === "Shift") return;
+          e.preventDefault();
+
+          const val = el.value;
+          const pos = el.selectionStart || 0;
+          const setPos = (p) => syncBlockCursor(p);
+
+          if (pending) {
+            const seq = pending + key;
+            pending = "";
+            if (seq === "dd") {
+              if (el.tagName === "INPUT") {
+                el.value = "";
+                setPos(0);
+              } else {
+                const { start, end } = lineBounds(val, pos);
+                const cutEnd = end < val.length ? end + 1 : end;
+                const cutStart = end === val.length && start > 0 ? start - 1 : start;
+                el.value = val.slice(0, cutStart) + val.slice(cutEnd);
+                setPos(cutStart);
+              }
+            } else if (seq === "gg") {
+              setPos(0);
+            }
+            return;
+          }
+
+          if (key === "d" || key === "g") {
+            pending = key;
+            return;
+          }
+
+          switch (key) {
+            case "i":
+              setElMode("INSERT");
+              setPos(pos);
+              break;
+            case "a":
+              setElMode("INSERT");
+              setPos(pos + 1);
+              break;
+            case "I":
+              setElMode("INSERT");
+              setPos(lineBounds(val, pos).start);
+              break;
+            case "A":
+              setElMode("INSERT");
+              setPos(lineBounds(val, pos).end);
+              break;
+            case "o":
+              if (el.tagName === "TEXTAREA") {
+                const { end } = lineBounds(val, pos);
+                el.value = val.slice(0, end) + "\n" + val.slice(end);
+                setElMode("INSERT");
+                setPos(end + 1);
+              }
+              break;
+            case "h":
+            case "ArrowLeft":
+              setPos(pos - 1);
+              break;
+            case "l":
+            case "ArrowRight":
+              setPos(pos + 1);
+              break;
+            case "j":
+            case "ArrowDown":
+              if (el.tagName === "TEXTAREA") {
+                const { start, end } = lineBounds(val, pos);
+                if (end < val.length) {
+                  const col = pos - start;
+                  const next = lineBounds(val, end + 1);
+                  setPos(Math.min(next.end, next.start + col));
+                }
+              }
+              break;
+            case "k":
+            case "ArrowUp":
+              if (el.tagName === "TEXTAREA") {
+                const { start } = lineBounds(val, pos);
+                if (start > 0) {
+                  const col = pos - start;
+                  const prev = lineBounds(val, start - 1);
+                  setPos(Math.min(prev.end, prev.start + col));
+                }
+              }
+              break;
+            case "w": {
+              const rest = val.slice(pos);
+              const m = rest.match(/^\S*\s+/);
+              setPos(m ? pos + m[0].length : val.length);
+              break;
+            }
+            case "b": {
+              const before = val.slice(0, pos);
+              const m = before.match(/\S+\s*$/);
+              setPos(m ? pos - m[0].length : 0);
+              break;
+            }
+            case "0":
+            case "^":
+              setPos(lineBounds(val, pos).start);
+              break;
+            case "$":
+              setPos(lineBounds(val, pos).end);
+              break;
+            case "G":
+              setPos(val.length);
+              break;
+            case "x":
+              if (pos < val.length) {
+                el.value = val.slice(0, pos) + val.slice(pos + 1);
+                setPos(pos);
+              }
+              break;
+            case "D": {
+              const { end } = lineBounds(val, pos);
+              el.value = val.slice(0, pos) + val.slice(end);
+              setPos(pos);
+              break;
+            }
+            case "Enter":
+              onSubmit();
+              break;
+            case "q":
+            case "Escape":
+              onClose();
+              break;
+          }
+        });
+      }
+
+      addPathBtn.addEventListener("click", openPathModal);
+      runBackupBtn.addEventListener("click", () => ipcSend({ type: "run_backup_now" }));
+      pathCancelBtn.addEventListener("click", closeModals);
+      pathSaveBtn.addEventListener("click", submitActiveModal);
+
+      for (const inp of [importField, addIssuer, addAccount, addSecret, pathInput]) {
+        attachVimEditor(inp, submitActiveModal, closeModals);
+      }
+
+      function openImportModal() {
+        closeModals();
+        state.modal = "import";
+        importField.value = "";
+        importModal.classList.add("open");
+        importField.focus();
+      }
+
+      function openAddModal() {
+        closeModals();
+        state.modal = "add";
+        addIssuer.value = "";
+        addAccount.value = "";
+        addSecret.value = "";
+        addModal.classList.add("open");
+        addIssuer.focus();
+      }
+
+      document.getElementById("addBtn").addEventListener("click", openAddModal);
+      document.getElementById("importBtn").addEventListener("click", openImportModal);
+      document.getElementById("exportBtn").addEventListener("click", askConfirmExport);
+
+      qrCloseBtn.addEventListener("click", closeModals);
+      qrCopyUriBtn.addEventListener("click", () => {
+        if (state.qrUri) {
+          ipcSend({ type: "copy_text", text: state.qrUri });
+          showBanner("Copied otpauth:// URI to clipboard");
+        }
+      });
+
+      importCancelBtn.addEventListener("click", closeModals);
+      importSubmitBtn.addEventListener("click", () => {
+        const val = importField.value.trim();
+        closeModals();
+        if (val) ipcSend({ type: "import_otp", input: val });
+      });
+
+      addCancelBtn.addEventListener("click", closeModals);
+      addSubmitBtn.addEventListener("click", () => {
+        const issuer = addIssuer.value.trim();
+        const account = addAccount.value.trim();
+        const secret = addSecret.value.trim();
+        closeModals();
+        if (secret) ipcSend({ type: "add_otp", issuer, account, secret });
+      });
+
+      filterInput.addEventListener("focus", () => { state.searching = true; render(); });
+      filterInput.addEventListener("blur", () => { state.searching = false; render(); });
+      filterInput.addEventListener("input", () => { state.cursor = 0; render(); });
+      filterInput.addEventListener("keydown", (e) => {
+        e.stopImmediatePropagation();
+        if (e.key === "Escape" || e.key === "Enter") {
+          e.preventDefault();
+          filterInput.blur();
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (state.searching) return;
+        if (state.modal) {
+          if (state.modal === "confirm") {
+            e.preventDefault();
+            if (e.key === "y" || e.key === "Y" || e.key === "Enter") {
+              confirmDeleteNow();
+            } else if (e.key === "n" || e.key === "N" || e.key === "Escape" || e.key === "q") {
+              closeModals();
+            }
+            return;
+          }
+          if (state.modalInsert) return;
+          e.preventDefault();
+          if (e.key === "Escape" || e.key === "q") {
+            closeModals();
+          } else if (e.key === "Enter" || e.key === "l") {
+            submitActiveModal();
+          } else if (e.key === "i" || e.key === "a") {
+            focusActiveModalInput();
+          }
+          return;
+        }
+
+        if (e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            ipcSend({ type: "focus_sidebar" });
+            return;
+          }
+          if (e.key === "b" || e.key === "B") {
+            e.preventDefault();
+            ipcSend({ type: "toggle_sidebar" });
+            return;
+          }
+          return;
+        }
+        if (e.metaKey && !e.altKey && !e.ctrlKey) {
+          if (e.key === "=" || e.key === "+") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
+          if (e.key === "-") { e.preventDefault(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
+          if (e.key === "0") { e.preventDefault(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
+          if (e.key === ",") {
+            e.preventDefault();
+            ipcSend({ type: "open_settings" });
+            return;
+          }
+          if (e.key === "w") {
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            return;
+          }
+          return;
+        }
+        if (e.altKey) return;
+
+        const key = e.key;
+        const cur = state.filtered[state.cursor];
+
+        const clearPending = () => {
+          state.pendingKey = "";
+          if (state.pendingTimer) { clearTimeout(state.pendingTimer); state.pendingTimer = null; }
+        };
+
+        if (state.pendingKey) {
+          const seq = state.pendingKey + key;
+          clearPending();
+          if (seq === "gg") { e.preventDefault(); state.cursor = 0; render(); }
+          else if (seq === "g,") { e.preventDefault(); ipcSend({ type: "open_settings" }); }
+          else if (seq === "gd") { e.preventDefault(); ipcSend({ type: "open_downloads" }); }
+          else if (seq === "gm") { e.preventDefault(); ipcSend({ type: "open_dashboard" }); }
+          else if (seq === "dd" && cur) { e.preventDefault(); askConfirmDelete(cur); }
+          return;
+        }
+
+        if (key === "g" || key === "d") {
+          e.preventDefault();
+          state.pendingKey = key;
+          state.pendingTimer = setTimeout(clearPending, 800);
+          return;
+        }
+
+        switch (key) {
+          case "j":
+          case "ArrowDown":
+            e.preventDefault();
+            if (state.filtered.length > 0) { state.cursor = (state.cursor + 1) % state.filtered.length; render(); }
+            break;
+          case "k":
+          case "ArrowUp":
+            e.preventDefault();
+            if (state.filtered.length > 0) { state.cursor = (state.cursor - 1 + state.filtered.length) % state.filtered.length; render(); }
+            break;
+          case "G":
+            e.preventDefault();
+            if (state.filtered.length > 0) { state.cursor = state.filtered.length - 1; render(); }
+            break;
+          case "Enter":
+          case "y":
+            e.preventDefault();
+            copyCurrentCode();
+            break;
+          case "Q":
+            e.preventDefault();
+            if (cur) ipcSend({ type: "show_otp_qr", id: cur.id });
+            break;
+          case "Y":
+            e.preventDefault();
+            if (cur) {
+              ipcSend({ type: "copy_text", text: cur.uri });
+              showBanner("Copied otpauth:// URI");
+            }
+            break;
+          case "u":
+            e.preventDefault();
+            ipcSend({ type: "undo_otp" });
+            break;
+          case "a":
+            e.preventDefault();
+            openAddModal();
+            break;
+          case "I":
+            e.preventDefault();
+            openImportModal();
+            break;
+          case "E":
+            e.preventDefault();
+            askConfirmExport();
+            break;
+          case "P":
+            e.preventDefault();
+            openPathModal();
+            break;
+          case "B":
+            e.preventDefault();
+            ipcSend({ type: "run_backup_now" });
+            break;
+          case "x":
+            e.preventDefault();
+            if (cur) askConfirmDelete(cur);
+            break;
+          case "/":
+            e.preventDefault();
+            filterInput.focus();
+            filterInput.select();
+            break;
+          case "Escape":
+            e.preventDefault();
+            if (filterInput.value) {
+              filterInput.value = "";
+              state.cursor = 0;
+              render();
+            } else {
+              ipcSend({ type: "close_tab" });
+            }
+            break;
+          case "q":
+            e.preventDefault();
+            ipcSend({ type: "close_tab" });
+            break;
+          case "J":
+            e.preventDefault();
+            ipcSend({ type: "prev_tab" });
+            break;
+          case "K":
+            e.preventDefault();
+            ipcSend({ type: "next_tab" });
+            break;
+        }
+      });
+
+      window.__OTP_UPDATE__ = (entries, backupPaths, notice, isErr) => {
+        if (Array.isArray(entries)) state.items = entries;
+        if (Array.isArray(backupPaths)) state.backupPaths = backupPaths;
+        if (notice) showBanner(notice, Boolean(isErr));
+        renderBackupPaths();
+        render();
+      };
+
+      window.__OTP_QR__ = (title, uri, svgHtml) => {
+        closeModals();
+        state.modal = "qr";
+        state.qrUri = uri;
+        qrTitle.textContent = `QR CODE — ${title}`;
+        qrBox.innerHTML = svgHtml;
+        qrModal.classList.add("open");
+      };
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+      };
+
+      render();
+      ipcSend({ type: "ready" });
+      ipcSend({ type: "request_otp" });
+      setInterval(() => ipcSend({ type: "request_otp" }), 1000);
+    })();
+  </script>
+</body>
+</html>

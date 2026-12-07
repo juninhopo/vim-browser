@@ -270,6 +270,16 @@
           justify-content: center;
           padding-top: 10vh;
         }
+        .picker-wrap.otp-side {
+          background: transparent;
+          justify-content: flex-end;
+          align-items: flex-start;
+          padding: 14px 14px 42px 14px;
+        }
+        .picker-wrap.otp-side .picker-box {
+          width: 360px;
+          max-height: 72vh;
+        }
         .picker-box {
           width: min(680px, 88vw);
           max-height: 70vh;
@@ -652,6 +662,8 @@
               <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
               <tr><td>yi / si / I / yI</td><td>Copy / save / open image / copy image URL</td></tr>
               <tr><td>gd / :downloads</td><td>Open Downloads manager (~/Downloads)</td></tr>
+              <tr><td>go / Ctrl+2</td><td>2FA Quick-Fill side modal (Enter fill · Shift+Enter submit)</td></tr>
+              <tr><td>g2 / gq / :otp</td><td>Open OTP Vault / scan QR code on page to add 2FA</td></tr>
               <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>
               <tr><td>Ctrl-h / Ctrl-l</td><td>Focus left tab sidebar / back to page</td></tr>
               <tr><td>Ctrl-j / Ctrl-k</td><td>Focus bottom Inspector / back up to page</td></tr>
