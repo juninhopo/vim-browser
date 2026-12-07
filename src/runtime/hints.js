@@ -58,11 +58,21 @@
       '[role="link"]',
       '[role="tab"]',
       '[role="menuitem"]',
+      '[role="menuitemcheckbox"]',
+      '[role="menuitemradio"]',
+      '[role="option"]',
+      '[role="checkbox"]',
+      '[role="radio"]',
+      '[role="switch"]',
+      '[jsaction*="click"]',
+      "[data-challengetype]",
       "[onclick]",
       '[tabindex]:not([tabindex="-1"])',
     ].join(",");
 
-    const nodes = queryAllDeep(selector);
+    const nodes = queryAllDeep(selector).filter(
+      (el) => el.getAttribute && el.getAttribute("aria-disabled") !== "true"
+    );
 
     // Also include non-semantic clickable buttons (e.g. <div style="cursor:pointer">)
     // inside Shadow DOMs and dialogs (cookie banners like AdOpt / OneTrust / chat modals).

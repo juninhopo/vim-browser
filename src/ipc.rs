@@ -224,6 +224,7 @@ pub struct TabSummary {
     pub pinned: bool,
     pub playing_audio: bool,
     pub muted: bool,
+    pub loading: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -262,6 +262,11 @@ pub enum UserEvent {
         reply: std::sync::mpsc::Sender<agent::AgentResponse>,
     },
     Voice(voice::VoiceUpdate),
+    PageLoad {
+        tab_id: usize,
+        loading: bool,
+        url: String,
+    },
 }
 
 fn main() -> wry::Result<()> {
@@ -412,6 +417,13 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::AdoptPopupTab) => {
                 tab_manager.adopt_pending_popups(&window);
+            }
+            Event::UserEvent(UserEvent::PageLoad {
+                tab_id,
+                loading,
+                url,
+            }) => {
+                tab_manager.set_tab_loading(&window, tab_id, loading, url);
             }
             Event::UserEvent(UserEvent::Voice(upd)) => match upd {
                 voice::VoiceUpdate::Status { status, level, secs } => {
@@ -798,9 +810,13 @@ fn main() -> wry::Result<()> {
                                 tab_manager.toast_active(&format!("Cannot open: {err}"), true);
                             }
                         }
-                    } else if let Some(wv) = tab_manager.active_webview() {
-                        if let Err(err) = wv.load_url(&target) {
-                            eprintln!("failed to navigate to {target}: {err}");
+                    } else {
+                        tab_manager.set_tab_loading(&window, tab_id, true, target.clone());
+                        if let Some(wv) = tab_manager.active_webview() {
+                            if let Err(err) = wv.load_url(&target) {
+                                eprintln!("failed to navigate to {target}: {err}");
+                                tab_manager.set_tab_loading(&window, tab_id, false, String::new());
+                            }
                         }
                     }
                 }

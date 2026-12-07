@@ -747,6 +747,55 @@
           color: #0f172a;
         }
         .hud-root[data-theme="light"] .voice-status { color: #334155; }
+        .load-bar {
+          position: fixed;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 2.5px;
+          pointer-events: none;
+          opacity: 0;
+          overflow: hidden;
+          background: rgba(52, 211, 153, 0.12);
+          transition: opacity 220ms ease;
+          z-index: 2147483647;
+        }
+        .load-bar.active { opacity: 1; }
+        .load-bar.done { opacity: 0; }
+        .load-bar-fill {
+          position: absolute;
+          top: 0;
+          left: -40%;
+          width: 45%;
+          height: 100%;
+          background: linear-gradient(90deg, transparent, #34d399 40%, #38bdf8 80%, transparent);
+          box-shadow: 0 0 10px rgba(52, 211, 153, 0.7);
+          animation: vim-load-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+        .load-bar.done .load-bar-fill {
+          left: 0;
+          width: 100%;
+          animation: none;
+          background: #34d399;
+        }
+        @keyframes vim-load-slide {
+          0% { left: -45%; }
+          100% { left: 105%; }
+        }
+        .load-spin {
+          display: none;
+          flex: 0 0 auto;
+          width: 10px;
+          height: 10px;
+          border: 1.5px solid rgba(52, 211, 153, 0.25);
+          border-top-color: #34d399;
+          border-right-color: #38bdf8;
+          border-radius: 50%;
+          animation: vim-spin 0.7s linear infinite;
+        }
+        @keyframes vim-spin {
+          to { transform: rotate(360deg); }
+        }
     `;
     shadow.appendChild(hudStyle);
 
@@ -809,6 +858,7 @@
     const hudRoot = h(
       "div",
       { class: "hud-root", id: "hudRoot" },
+      h("div", { class: "load-bar", id: "loadBar" }, h("div", { class: "load-bar-fill" })),
       h("div", { class: "hints-layer", id: "hintsLayer" }),
       h(
         "div",
@@ -947,6 +997,7 @@
           { class: "bar" },
           h("span", { class: "mode", id: "mode", "data-mode": "NORMAL" }, "NORMAL"),
           h("span", { class: "tab-count", id: "tabCount" }),
+          h("span", { class: "load-spin", id: "loadSpin", title: "Loading..." }),
           h("span", { class: "url", id: "url" }),
           h(
             "div",
@@ -1464,6 +1515,8 @@
       voiceBars: shadow.getElementById("voiceBars"),
       voiceTimer: shadow.getElementById("voiceTimer"),
       voiceStatus: shadow.getElementById("voiceStatus"),
+      loadBar: shadow.getElementById("loadBar"),
+      loadSpin: shadow.getElementById("loadSpin"),
     };
     if (state.theme && hud.rootEl) {
       hud.rootEl.dataset.theme = state.theme;

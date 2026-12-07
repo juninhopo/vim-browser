@@ -223,6 +223,18 @@
       object-fit: contain;
       display: block;
     }
+    .tab-spinner {
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(52, 211, 153, 0.22);
+      border-top-color: #34d399;
+      border-right-color: #38bdf8;
+      border-radius: 50%;
+      animation: vim-spin 0.7s linear infinite;
+    }
+    @keyframes vim-spin {
+      to { transform: rotate(360deg); }
+    }
     .meta {
       flex: 1;
       min-width: 0;
@@ -504,7 +516,12 @@
 
           const fav = document.createElement("span");
           fav.className = "favicon";
-          if (host && (tab.url || "").startsWith("http")) {
+          if (tab.loading) {
+            const sp = document.createElement("span");
+            sp.className = "tab-spinner";
+            sp.title = "Loading...";
+            fav.appendChild(sp);
+          } else if (host && (tab.url || "").startsWith("http")) {
             const img = document.createElement("img");
             img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
             img.onerror = () => {

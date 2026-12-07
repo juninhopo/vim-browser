@@ -690,6 +690,36 @@
     }
   };
 
+  let pageLoadingTimer = null;
+
+  function setPageLoading(loading) {
+    if (!hud || !hud.loadBar) return;
+    if (pageLoadingTimer) {
+      clearTimeout(pageLoadingTimer);
+      pageLoadingTimer = null;
+    }
+    if (loading) {
+      hud.loadBar.classList.remove("done");
+      hud.loadBar.classList.add("active");
+      if (hud.loadSpin) hud.loadSpin.style.display = "inline-block";
+    } else {
+      hud.loadBar.classList.remove("active");
+      hud.loadBar.classList.add("done");
+      if (hud.loadSpin) hud.loadSpin.style.display = "none";
+      pageLoadingTimer = setTimeout(() => {
+        if (hud && hud.loadBar) hud.loadBar.classList.remove("done");
+      }, 320);
+    }
+  }
+
+  window.__VIM_SET_LOADING__ = (loading) => {
+    setPageLoading(Boolean(loading));
+  };
+
+  window.addEventListener("beforeunload", () => {
+    setPageLoading(true);
+  });
+
   window.__VIM_VOICE_STATUS__ = (open, status, level, secs) => {
     if (!hud) mountHud();
     state.voiceOpen = Boolean(open);

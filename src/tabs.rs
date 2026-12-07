@@ -149,6 +149,7 @@ pub struct Tab {
     pub pinned: bool,
     pub playing_audio: bool,
     pub muted: bool,
+    pub loading: bool,
     pub zoom: f64,
 }
 
@@ -366,6 +367,7 @@ impl TabManager {
         let popup_proxy = proxy.clone();
         let dl_start_proxy = proxy.clone();
         let dl_done_proxy = proxy.clone();
+        let load_proxy = proxy.clone();
         let tab_token = self.session_token.clone();
         let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
@@ -376,6 +378,14 @@ impl TabManager {
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
             .with_initialization_script_for_main_only(SUBFRAME_JS, false)
+            .with_on_page_load_handler(move |event, url| {
+                let loading = matches!(event, wry::PageLoadEvent::Started);
+                let _ = load_proxy.send_event(UserEvent::PageLoad {
+                    tab_id: id,
+                    loading,
+                    url,
+                });
+            })
             .with_new_window_req_handler(move |url, features| {
                 // NEVER allow external floating windows. Every new window request becomes an
                 // internal tab inside vim-browser:
@@ -507,6 +517,7 @@ impl TabManager {
                 pinned,
                 playing_audio: false,
                 muted: false,
+                loading: true,
                 zoom: self.ui_zoom,
             },
         );
@@ -569,6 +580,7 @@ impl TabManager {
                 pinned: false,
                 playing_audio: false,
                 muted: false,
+                loading: true,
                 zoom: self.ui_zoom,
             });
             self.active = insert_idx;
@@ -1032,6 +1044,20 @@ impl TabManager {
         }
     }
 
+    pub fn set_tab_loading(&mut self, window: &Window, tab_id: usize, loading: bool, url: String) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        tab.loading = loading;
+        if loading && (url.starts_with("http://") || url.starts_with("https://")) {
+            tab.url = url;
+        }
+        let script = format!("window.__VIM_SET_LOADING__ && window.__VIM_SET_LOADING__({loading});");
+        let _ = tab.webview.evaluate_script(&script);
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+    }
+
     pub fn update_meta(&mut self, window: &Window, tab_id: usize, title: String, url: String) {
         let target_id = if let Some(active) = self.tabs.get(self.active) {
             if active.is_popup && active.popup_opener_id == Some(tab_id) {
@@ -1388,6 +1414,7 @@ impl TabManager {
                     pinned: t.pinned,
                     playing_audio: t.playing_audio,
                     muted: t.muted,
+                    loading: t.loading,
                 })
                 .collect(),
         }
@@ -1487,6 +1514,7 @@ impl TabManager {
             pinned: false,
             playing_audio: false,
             muted: false,
+            loading: false,
             zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
@@ -1669,6 +1697,7 @@ impl TabManager {
             pinned: false,
             playing_audio: false,
             muted: false,
+            loading: false,
             zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
@@ -1788,6 +1817,7 @@ impl TabManager {
             pinned: false,
             playing_audio: false,
             muted: false,
+            loading: false,
             zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
@@ -1876,6 +1906,7 @@ impl TabManager {
             pinned: false,
             playing_audio: false,
             muted: false,
+            loading: false,
             zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
@@ -2032,6 +2063,7 @@ impl TabManager {
             pinned: false,
             playing_audio: false,
             muted: false,
+            loading: false,
             zoom: self.ui_zoom,
         });
         self.active = self.tabs.len() - 1;
