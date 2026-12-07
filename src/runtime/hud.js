@@ -1569,7 +1569,14 @@
   window.addEventListener(
     "scroll",
     () => {
-      if (state.mode === MODES.HINTS) cancelHints(true);
+      if (scrollProbeActive) return;
+      if (
+        state.mode === MODES.HINTS &&
+        state.hints &&
+        Math.abs(window.scrollY - (state.hints.startScrollY || 0)) > 4
+      ) {
+        cancelHints(true);
+      }
       updateScrollIndicator();
     },
     { passive: true }

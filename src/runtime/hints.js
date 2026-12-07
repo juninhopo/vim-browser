@@ -128,7 +128,13 @@
     for (const el of nodes) {
       if (hud && el === hud.host) continue;
       if (!isVisible(el, 4)) continue;
-      const href = el.href;
+      const rawHref = el.href;
+      const href =
+        typeof rawHref === "string"
+          ? rawHref
+          : (rawHref && typeof rawHref.baseVal === "string" ? rawHref.baseVal : "") ||
+            (el.getAttribute && el.getAttribute("href")) ||
+            "";
       if (!href || href.startsWith("javascript:")) continue;
       targets.push({ el, rect: getHintAnchorRect(el), meta: { kind: "link", url: href } });
     }
@@ -735,49 +741,53 @@
     hud.hintsLayer.appendChild(frag);
     hud.hintsLayer.style.display = "block";
 
-    state.hints = { action, typed: "", items };
+    state.hints = { action, typed: "", items, startScrollY: window.scrollY };
     setMode(MODES.HINTS);
   }
 
   function startHints(action) {
-    if (!hud) mountHud();
-    toggleHelp(false);
-    cancelHints(false);
+    try {
+      if (!hud) mountHud();
+      toggleHelp(false);
+      cancelHints(false);
 
-    if (action === "click") {
-      wakeVideoPlayerControls();
-      const baseTargets = collectClickableTargets();
-      collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
-        // Filter out page elements sitting behind an active cross-origin iframe overlay
-        // (e.g. Gmail's "Escolha o Chrome" or Account Switcher popup).
-        const visibleBase =
-          coveredRects.length === 0
-            ? baseTargets
-            : baseTargets.filter((t) => {
-                const cx = t.rect.left + t.rect.width * 0.5;
-                const cy = t.rect.top + t.rect.height * 0.5;
-                return !coveredRects.some(
-                  (cr) => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom
-                );
-              });
-        renderHintTargets(action, [...iframeTargets, ...visibleBase]);
-      });
-      return;
+      if (action === "click") {
+        wakeVideoPlayerControls();
+        const baseTargets = collectClickableTargets();
+        collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
+          // Filter out page elements sitting behind an active cross-origin iframe overlay
+          // (e.g. Gmail's "Escolha o Chrome" or Account Switcher popup).
+          const visibleBase =
+            coveredRects.length === 0
+              ? baseTargets
+              : baseTargets.filter((t) => {
+                  const cx = t.rect.left + t.rect.width * 0.5;
+                  const cy = t.rect.top + t.rect.height * 0.5;
+                  return !coveredRects.some(
+                    (cr) => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom
+                  );
+                });
+          renderHintTargets(action, [...iframeTargets, ...visibleBase]);
+        });
+        return;
+      }
+
+      let rawTargets = [];
+      if (action === "copy_link_url" || action === "open_new_tab") rawTargets = collectLinkTargets();
+      else if (action === "copy_text" || action === "visual_pick") rawTargets = collectTextTargets();
+      else if (action === "scroll_pick") {
+        rawTargets = collectAllScrollPanes().map((p) => ({
+          el: p.el,
+          rect: p.rect,
+          meta: { isRoot: p.isRoot, canY: p.canY, canX: p.canX, label: scrollPaneLabel(p) },
+        }));
+      } else if (action === "inspect_pick") rawTargets = collectInspectableTargets();
+      else rawTargets = collectImageTargets();
+
+      renderHintTargets(action, rawTargets);
+    } catch (err) {
+      showToast(`Hints error: ${(err && err.message) || err}`, 3000, true);
     }
-
-    let rawTargets = [];
-    if (action === "copy_link_url" || action === "open_new_tab") rawTargets = collectLinkTargets();
-    else if (action === "copy_text" || action === "visual_pick") rawTargets = collectTextTargets();
-    else if (action === "scroll_pick") {
-      rawTargets = collectAllScrollPanes().map((p) => ({
-        el: p.el,
-        rect: p.rect,
-        meta: { isRoot: p.isRoot, canY: p.canY, canX: p.canX, label: scrollPaneLabel(p) },
-      }));
-    } else if (action === "inspect_pick") rawTargets = collectInspectableTargets();
-    else rawTargets = collectImageTargets();
-
-    renderHintTargets(action, rawTargets);
   }
 
   function updateHintsFilter() {

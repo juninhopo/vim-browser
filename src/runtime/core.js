@@ -182,19 +182,29 @@
     return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   }
 
+  let scrollProbeActive = false;
+
   function canActuallyScroll(el, isRoot, axis) {
     if (!el || (!isRoot && !el.isConnected)) return false;
     if (hud && (el === hud.host || hud.host.contains(el))) return false;
     if (isRoot) {
+      const hasOverflow =
+        axis === "y"
+          ? el.scrollHeight > window.innerHeight + 2
+          : el.scrollWidth > window.innerWidth + 2;
+      if (!hasOverflow) return false;
       const prop = axis === "y" ? "scrollTop" : "scrollLeft";
       const before = el[prop];
       const delta = before > 0 ? -1 : 1;
+      scrollProbeActive = true;
       el[prop] = before + delta;
       const after = el[prop];
       if (after !== before) {
         el[prop] = before;
+        setTimeout(() => { scrollProbeActive = false; }, 0);
         return true;
       }
+      setTimeout(() => { scrollProbeActive = false; }, 0);
       return false;
     }
     const style = window.getComputedStyle(el);
