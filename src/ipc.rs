@@ -60,6 +60,44 @@ pub enum IpcMessage {
     OpenOtp,
     RequestOtp,
     RequestOtpOverlay,
+    RequestOnePassword,
+    FillOnePassword {
+        id: String,
+        #[serde(default)]
+        auto_submit: bool,
+    },
+    OpenPasswords,
+    RequestPasswords,
+    RequestPasswordsOverlay,
+    FillSavedPassword {
+        id: u64,
+        #[serde(default)]
+        auto_submit: bool,
+    },
+    AddPassword {
+        title: String,
+        url: String,
+        username: String,
+        password: String,
+        #[serde(default)]
+        notes: String,
+    },
+    UpdatePassword {
+        id: u64,
+        title: String,
+        url: String,
+        username: String,
+        password: String,
+        #[serde(default)]
+        notes: String,
+    },
+    RequestPasswordEdit { id: u64 },
+    CopyPassword { id: u64 },
+    RemovePassword { id: u64 },
+    UndoPassword,
+    ImportPasswords { input: String },
+    ExportPasswords,
+    GeneratePassword,
     AddOtp {
         issuer: String,
         account: String,

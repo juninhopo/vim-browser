@@ -191,4 +191,7 @@ cargo run -- https://news.ycombinator.com
   - [x] Multi-path local & external HD backup (add multiple folders or `/Volumes/YourHD/...` paths; auto-backs up OTP + bookmarks + config the moment your HD is plugged in, zero cloud)
   - [x] Screen QR Code Scanner (`gq` / `:scan-qr` — pick any QR code on screen via hints to auto-add 2FA account into Keychain + auto-backup!)
   - [x] Compact right-side OTP Quick-Fill Overlay (`go` / `Ctrl+2` from `NORMAL` or `INSERT` — auto-matches site domain, `Enter` fills 2FA input, `Shift+Enter` fills & submits without leaving the page!)
+  - [x] Built-in Passwords Vault (`g3` / `:pass` + `gl` / `Ctrl+3` quick-fill — macOS Keychain, password generator, Chrome/1Password CSV import, confirm delete + `u` undo)
+  - [x] Native 1Password autofill integration (`g1` / `Ctrl+1` / `:1p` via `op` CLI + Touch ID — domain-matched login picker, auto-fills username + password + copies TOTP)
+  - [ ] 1Password create & update logins directly from `vim-browser` (`op item create` / `op item edit`)
   - [ ] Built-in ad & tracker blocker, userscripts (`~/.config/vim-browser/scripts/*.js`), and WebExtension compatibility layer

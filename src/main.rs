@@ -2,7 +2,9 @@ mod downloads;
 mod files;
 mod ipc;
 mod metrics;
+mod onepassword;
 mod otp;
+mod passwords;
 mod storage;
 mod tabs;
 mod updater;
@@ -46,6 +48,7 @@ pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
 pub const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 pub const DOWNLOADS_HTML: &str = include_str!("ui/downloads.html");
 pub const OTP_HTML: &str = include_str!("ui/otp.html");
+pub const PASSWORDS_HTML: &str = include_str!("ui/passwords.html");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOG_PATH: &str = "/tmp/vim-browser.log";
 
@@ -243,12 +246,18 @@ pub enum UserEvent {
         res: Result<(std::path::PathBuf, u64), String>,
     },
     QrDecoded(Result<String, String>),
+    OpItemsLoaded(Result<Vec<onepassword::OpLoginSummary>, String>),
+    OpCredentialsLoaded {
+        res: Result<onepassword::OpCredentials, String>,
+        auto_submit: bool,
+    },
     CheckExternalDrives,
 }
 
 fn main() -> wry::Result<()> {
     let mut store = storage::Store::load();
     let mut otp_vault = otp::OtpVault::load();
+    let mut pw_vault = passwords::PasswordVault::load();
     let mut mounted_backup_paths: std::collections::HashSet<String> = store
         .backup_paths_status()
         .into_iter()
@@ -508,6 +517,25 @@ fn main() -> wry::Result<()> {
                     tab_manager.toast_active(&format!("QR scan failed: {err}"), true);
                 }
             },
+            Event::UserEvent(UserEvent::OpItemsLoaded(res)) => match res {
+                Ok(items) => {
+                    tab_manager.push_op_overlay_to_active(&items);
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&err, true);
+                }
+            },
+            Event::UserEvent(UserEvent::OpCredentialsLoaded { res, auto_submit }) => match res {
+                Ok(creds) => {
+                    if let Some(ref totp) = creds.totp {
+                        let _ = ipc::copy_text(totp);
+                    }
+                    tab_manager.push_op_fill_to_active(&creds, auto_submit);
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&format!("1Password error: {err}"), true);
+                }
+            },
             Event::UserEvent(UserEvent::CheckExternalDrives) => {
                 let statuses = store.backup_paths_status();
                 let otp_lines = otp_vault
@@ -543,9 +571,13 @@ fn main() -> wry::Result<()> {
                     | IpcMessage::UpdateMeta { .. }
                     | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
-                    IpcMessage::AddOtp { .. } | IpcMessage::ImportOtp { .. } => {
-                        // Never log OTP secrets to terminal or /tmp/vim-browser.log.
-                        log_line(&format!("ipc tab={tab_id} msg=OtpWrite(redacted)"));
+                    IpcMessage::AddOtp { .. }
+                    | IpcMessage::ImportOtp { .. }
+                    | IpcMessage::AddPassword { .. }
+                    | IpcMessage::UpdatePassword { .. }
+                    | IpcMessage::ImportPasswords { .. } => {
+                        // Never log OTP or password secrets to terminal or /tmp/vim-browser.log.
+                        log_line(&format!("ipc tab={tab_id} msg=VaultWrite(redacted)"));
                     }
                     _ => log_line(&format!("ipc tab={tab_id} msg={msg:?}")),
                 }
@@ -566,6 +598,7 @@ fn main() -> wry::Result<()> {
                                     if let Err(err) = wv.load_html(&html) {
                                         eprintln!("failed to load local view: {err}");
                                     } else {
+                                        store.record_visit(&target, &title);
                                         tab_manager.update_meta(&window, tab_id, title, target);
                                     }
                                 }
@@ -710,6 +743,140 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::RequestOtpOverlay => {
                     tab_manager.push_otp_overlay_to_active(&otp_vault);
+                }
+                IpcMessage::RequestOnePassword => {
+                    tab_manager.toast_active("1Password: loading logins (Touch ID)...", false);
+                    let op_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = onepassword::list_logins();
+                        let _ = op_proxy.send_event(UserEvent::OpItemsLoaded(res));
+                    });
+                }
+                IpcMessage::FillOnePassword { id, auto_submit } => {
+                    tab_manager.toast_active("1Password: fetching credentials...", false);
+                    let op_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = onepassword::get_credentials(&id);
+                        let _ = op_proxy.send_event(UserEvent::OpCredentialsLoaded {
+                            res,
+                            auto_submit,
+                        });
+                    });
+                }
+                IpcMessage::OpenPasswords => {
+                    if let Err(err) = tab_manager.open_passwords_tab(&window, &proxy) {
+                        eprintln!("failed to open passwords: {err}");
+                    } else {
+                        tab_manager.push_passwords_if_open(&pw_vault, None, false);
+                    }
+                }
+                IpcMessage::RequestPasswords => {
+                    tab_manager.push_passwords_if_open(&pw_vault, None, false);
+                }
+                IpcMessage::RequestPasswordsOverlay => {
+                    tab_manager.push_passwords_overlay_to_active(&pw_vault);
+                }
+                IpcMessage::FillSavedPassword { id, auto_submit } => {
+                    if let Some(entry) = pw_vault.get(id) {
+                        let creds = onepassword::OpCredentials {
+                            title: entry.title.clone(),
+                            username: entry.username.clone(),
+                            password: entry.password.clone(),
+                            totp: None,
+                        };
+                        tab_manager.push_op_fill_to_active(&creds, auto_submit);
+                    }
+                }
+                IpcMessage::AddPassword {
+                    title,
+                    url,
+                    username,
+                    password,
+                    notes,
+                } => match pw_vault.add(&title, &url, &username, &password, &notes) {
+                    Ok(_) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some("Saved login to macOS Keychain"),
+                        false,
+                    ),
+                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                },
+                IpcMessage::UpdatePassword {
+                    id,
+                    title,
+                    url,
+                    username,
+                    password,
+                    notes,
+                } => match pw_vault.update(id, &title, &url, &username, &password, &notes) {
+                    Ok(true) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some("Updated login in macOS Keychain"),
+                        false,
+                    ),
+                    Ok(false) => {}
+                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                },
+                IpcMessage::RequestPasswordEdit { id } => {
+                    if let Some(entry) = pw_vault.get(id) {
+                        tab_manager.push_password_edit(entry);
+                    }
+                }
+                IpcMessage::CopyPassword { id } => {
+                    if let Some(entry) = pw_vault.get(id) {
+                        let _ = ipc::copy_text(&entry.password);
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            Some(&format!("Copied password for {}", entry.title)),
+                            false,
+                        );
+                    }
+                }
+                IpcMessage::RemovePassword { id } => match pw_vault.remove(id) {
+                    Ok(true) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some("Removed login (press u to undo)"),
+                        false,
+                    ),
+                    Ok(false) => {}
+                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                },
+                IpcMessage::UndoPassword => match pw_vault.undo_remove() {
+                    Ok(Some(label)) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some(&format!("Restored login: {label}")),
+                        false,
+                    ),
+                    Ok(None) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some("Nothing to undo"),
+                        true,
+                    ),
+                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                },
+                IpcMessage::ImportPasswords { input } => match pw_vault.import_csv_or_file(&input) {
+                    Ok(n) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some(&format!("Imported {n} new logins into macOS Keychain")),
+                        false,
+                    ),
+                    Err(err) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some(&format!("Import failed: {err}")),
+                        true,
+                    ),
+                },
+                IpcMessage::ExportPasswords => match pw_vault.export_csv_to_downloads() {
+                    Ok((path, n)) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        Some(&format!("Exported {n} logins to {path}")),
+                        false,
+                    ),
+                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                },
+                IpcMessage::GeneratePassword => {
+                    let pw = passwords::generate_strong_password(20);
+                    tab_manager.push_generated_password(&pw);
                 }
                 IpcMessage::AddOtp {
                     issuer,

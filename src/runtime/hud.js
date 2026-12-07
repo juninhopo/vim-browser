@@ -670,6 +670,8 @@
               <tr><td>f / F</td><td>Hint click / open link in new tab</td></tr>
               <tr><td>yi / si / I / yI</td><td>Copy / save / open image / copy image URL</td></tr>
               <tr><td>gd / :downloads</td><td>Open Downloads manager (~/Downloads)</td></tr>
+              <tr><td>g1 / Ctrl+1 / :1p</td><td>1Password autofill modal (Enter fill · Shift+Enter login)</td></tr>
+              <tr><td>gl / Ctrl+3 / g3</td><td>Passwords quick-fill modal / open Passwords Vault (:pass)</td></tr>
               <tr><td>go / Ctrl+2</td><td>2FA Quick-Fill side modal (Enter fill · Shift+Enter submit)</td></tr>
               <tr><td>g2 / gq / :otp</td><td>Open OTP Vault / scan QR code on page to add 2FA</td></tr>
               <tr><td>yl / yy</td><td>Copy link URL / copy current page URL</td></tr>

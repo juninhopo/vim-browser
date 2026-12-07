@@ -3,17 +3,18 @@ use std::time::Instant;
 
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
-    Rect, WebView, WebViewBuilder,
+    NewWindowResponse, Rect, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
 use crate::{
-    DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, OTP_HTML, RUNTIME_JS,
-    SETTINGS_HTML, SIDEBAR_HTML, UserEvent,
+    DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, OTP_HTML, PASSWORDS_HTML,
+    RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML, UserEvent,
     downloads,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
     otp::OtpVault,
+    passwords::PasswordVault,
     storage::{SavedSession, SavedTab, Store},
 };
 
@@ -89,6 +90,7 @@ pub struct Tab {
     pub is_settings: bool,
     pub is_downloads: bool,
     pub is_otp: bool,
+    pub is_passwords: bool,
     pub pinned: bool,
     pub playing_audio: bool,
     pub muted: bool,
@@ -306,6 +308,7 @@ impl TabManager {
         let target = normalize_target(url);
         let bounds = self.page_rect(window);
         let tab_proxy = proxy.clone();
+        let popup_proxy = proxy.clone();
         let dl_start_proxy = proxy.clone();
         let dl_done_proxy = proxy.clone();
         let tab_token = self.session_token.clone();
@@ -316,7 +319,19 @@ impl TabManager {
             .with_bounds(bounds)
             .with_visible(activate)
             .with_initialization_script(runtime_js)
-            .with_initialization_script(INSPECTOR_JS);
+            .with_initialization_script(INSPECTOR_JS)
+            .with_new_window_req_handler(move |url, _features| {
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    let _ = popup_proxy.send_event(UserEvent::Ipc {
+                        tab_id: id,
+                        msg: crate::ipc::IpcMessage::NewTab {
+                            url: Some(url),
+                            open_cmd: false,
+                        },
+                    });
+                }
+                NewWindowResponse::Deny
+            });
 
         if let Some(local_path) = crate::files::resolve_local_path(&target) {
             if let Ok(crate::files::LocalView::Html { html, .. }) =
@@ -396,6 +411,7 @@ impl TabManager {
                 is_settings: false,
                 is_downloads: false,
                 is_otp: false,
+                is_passwords: false,
                 pinned,
                 playing_audio: false,
                 muted: false,
@@ -461,7 +477,7 @@ impl TabManager {
         let mut saved_active = 0usize;
 
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp {
+            if tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp || tab.is_passwords {
                 continue;
             }
             if !tab.url.starts_with("http://") && !tab.url.starts_with("https://") {
@@ -561,6 +577,7 @@ impl TabManager {
             || self.tabs[idx].is_settings
             || self.tabs[idx].is_downloads
             || self.tabs[idx].is_otp
+            || self.tabs[idx].is_passwords
         {
             self.toast_active("System tabs cannot be pinned", true);
             return;
@@ -607,6 +624,7 @@ impl TabManager {
             && !removed.is_settings
             && !removed.is_downloads
             && !removed.is_otp
+            && !removed.is_passwords
             && !removed.url.is_empty()
         {
             self.closed_urls.push(removed.url);
@@ -1223,6 +1241,7 @@ impl TabManager {
             is_settings: false,
             is_downloads: false,
             is_otp: false,
+            is_passwords: false,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1402,6 +1421,7 @@ impl TabManager {
             is_settings: true,
             is_downloads: false,
             is_otp: false,
+            is_passwords: false,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1518,6 +1538,7 @@ impl TabManager {
             is_settings: false,
             is_downloads: true,
             is_otp: false,
+            is_passwords: false,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1603,6 +1624,7 @@ impl TabManager {
             is_settings: false,
             is_downloads: false,
             is_otp: true,
+            is_passwords: false,
             pinned: false,
             playing_audio: false,
             muted: false,
@@ -1658,6 +1680,34 @@ impl TabManager {
         }
     }
 
+    pub fn push_op_overlay_to_active(&self, items: &[crate::onepassword::OpLoginSummary]) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(items) {
+            let script = format!(
+                "window.__VIM_BROWSER_OP_OVERLAY__ && window.__VIM_BROWSER_OP_OVERLAY__({json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_op_fill_to_active(
+        &self,
+        creds: &crate::onepassword::OpCredentials,
+        auto_submit: bool,
+    ) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(creds) {
+            let script = format!(
+                "window.__VIM_BROWSER_OP_FILL__ && window.__VIM_BROWSER_OP_FILL__({json}, {auto_submit});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
     pub fn push_otp_qr(&self, title: &str, uri: &str, svg: &str) {
         let Some(tab) = self.tabs.iter().find(|t| t.is_otp) else {
             return;
@@ -1671,6 +1721,135 @@ impl TabManager {
                 "window.__OTP_QR__ && window.__OTP_QR__({t_json}, {u_json}, {s_json});"
             );
             let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn open_passwords_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) -> wry::Result<()> {
+        if let Some(existing_idx) = self.tabs.iter().position(|t| t.is_passwords) {
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            self.switch_to(window, existing_idx);
+            if let Some(tab) = self.tabs.get(existing_idx) {
+                let _ = tab.webview.focus();
+            }
+            return Ok(());
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let bounds = self.page_rect(window);
+        let tab_proxy = proxy.clone();
+        let pw_token = self.session_token.clone();
+        let pw_html = PASSWORDS_HTML.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
+
+        let webview = WebViewBuilder::new()
+            .with_html(pw_html)
+            .with_bounds(bounds)
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                match parse_ipc(body, &pw_token) {
+                    Ok(msg) => {
+                        let _ = tab_proxy.send_event(UserEvent::Ipc { tab_id: id, msg });
+                    }
+                    Err(err) => {
+                        eprintln!("rejected passwords ipc message: {err}");
+                    }
+                }
+            })
+            .build_as_child(window)?;
+        round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
+
+        if let Some(prev) = self.tabs.get(self.active) {
+            let _ = prev.webview.set_visible(false);
+        }
+
+        self.tabs.push(Tab {
+            id,
+            webview,
+            title: "Passwords".to_string(),
+            url: "vim-browser://passwords".to_string(),
+            open_cmd_on_load: false,
+            is_dashboard: false,
+            is_settings: false,
+            is_downloads: false,
+            is_otp: false,
+            is_passwords: true,
+            pinned: false,
+            playing_audio: false,
+            muted: false,
+            zoom: self.ui_zoom,
+        });
+        self.active = self.tabs.len() - 1;
+        self.sidebar_focused = false;
+        self.inspector_focused = false;
+
+        if let Some(tab) = self.tabs.get(self.active) {
+            let _ = tab.webview.set_visible(true);
+            let _ = tab.webview.focus();
+        }
+
+        self.sync_window_title(window);
+        self.broadcast_tabs();
+        Ok(())
+    }
+
+    pub fn push_passwords_if_open(
+        &self,
+        vault: &PasswordVault,
+        notice: Option<&str>,
+        is_err: bool,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_passwords) else {
+            return;
+        };
+        let list = vault.summaries();
+        if let (Ok(l_json), Ok(n_json)) = (
+            serde_json::to_string(&list),
+            serde_json::to_string(&notice),
+        ) {
+            let script = format!(
+                "window.__PASSWORDS_UPDATE__ && window.__PASSWORDS_UPDATE__({l_json}, {n_json}, {is_err});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_password_edit(&self, entry: &crate::passwords::PasswordEntry) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_passwords) else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(entry) {
+            let script = format!("window.__PASSWORDS_EDIT__ && window.__PASSWORDS_EDIT__({json});");
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_generated_password(&self, pw: &str) {
+        let Some(tab) = self.tabs.iter().find(|t| t.is_passwords) else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(pw) {
+            let script =
+                format!("window.__PASSWORDS_GENERATED__ && window.__PASSWORDS_GENERATED__({json});");
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
+    pub fn push_passwords_overlay_to_active(&self, vault: &PasswordVault) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        let list = vault.summaries();
+        if let Ok(json) = serde_json::to_string(&list) {
+            let script = format!(
+                "window.__VIM_BROWSER_PW_OVERLAY__ && window.__VIM_BROWSER_PW_OVERLAY__({json});"
+            );
+            let _ = wv.evaluate_script(&script);
         }
     }
 }

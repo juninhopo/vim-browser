@@ -183,7 +183,10 @@ impl Store {
     }
 
     pub fn record_visit(&mut self, url: &str, title: &str) {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if !url.starts_with("http://")
+            && !url.starts_with("https://")
+            && !url.starts_with("file://")
+        {
             return;
         }
         let clean_title = if title.trim().is_empty() { url } else { title.trim() };

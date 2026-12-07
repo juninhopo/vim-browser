@@ -453,13 +453,33 @@
         </div>
       </div>
 
-      <div class="row" data-item="open_otp">
+      <div class="row" data-item="open_passwords">
         <div class="row-info">
-          <div class="row-label">OTP / 2FA Vault (macOS Keychain)</div>
-          <div class="row-desc">Manage 6-digit TOTP codes, import Authenticator backups, show QR codes &amp; export (g2 / :otp)</div>
+          <div class="row-label">Passwords Vault (macOS Keychain)</div>
+          <div class="row-desc">Built-in password manager with generator, Chrome/1Password CSV import &amp; autofill (g3 / gl / Ctrl+3)</div>
         </div>
         <div class="control">
           <span class="pill">Open</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="open_otp">
+        <div class="row-info">
+          <div class="row-label">OTP / 2FA Vault (macOS Keychain)</div>
+          <div class="row-desc">Manage 6-digit TOTP codes, import backups, show QR codes &amp; local/HD auto-backup (g2 / go / gq)</div>
+        </div>
+        <div class="control">
+          <span class="pill">Open</span>
+        </div>
+      </div>
+
+      <div class="row" data-item="onepassword_info">
+        <div class="row-info">
+          <div class="row-label">1Password Autofill (g1 / Ctrl+1 / :1p)</div>
+          <div class="row-desc">Requires 1Password CLI (brew install --cask 1password-cli) + 1Password → Settings → Developer → Integrate with 1Password CLI</div>
+        </div>
+        <div class="control">
+          <span class="pill" id="opPill">Test / Connect</span>
         </div>
       </div>
 
@@ -813,8 +833,16 @@
           openImportModal();
           return;
         }
+        if (item === "open_passwords") {
+          ipcSend({ type: "open_passwords" });
+          return;
+        }
         if (item === "open_otp") {
           ipcSend({ type: "open_otp" });
+          return;
+        }
+        if (item === "onepassword_info") {
+          showBanner("Setup: 1) brew install --cask 1password-cli  2) 1Password → Settings → Developer → Integrate with 1Password CLI. Then press g1 or Ctrl+1 on any login page!");
           return;
         }
         if (item === "open_monitor") {

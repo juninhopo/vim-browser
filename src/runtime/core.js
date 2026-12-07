@@ -548,3 +548,15 @@
     openOtpOverlay(entries);
   };
 
+  window.__VIM_BROWSER_OP_OVERLAY__ = (items) => {
+    openOnePasswordOverlay(items);
+  };
+
+  window.__VIM_BROWSER_OP_FILL__ = (creds, autoSubmit) => {
+    fillOnePasswordCredentials(creds, autoSubmit);
+  };
+
+  window.__VIM_BROWSER_PW_OVERLAY__ = (entries) => {
+    openSavedPasswordsOverlay(entries);
+  };
+

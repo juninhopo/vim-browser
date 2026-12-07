@@ -124,6 +124,203 @@
     refreshPickerVisible();
   }
 
+  function openSavedPasswordsOverlay(entries) {
+    if (!hud) mountHud();
+    toggleHelp(false);
+    cancelHints(false);
+
+    const host = (window.location.hostname || "").toLowerCase().replace(/^www\./, "");
+    const baseDomain = host.split(".").slice(-2).join(".");
+    const items = (Array.isArray(entries) ? entries : []).map((e) => {
+      const title = (e.title || "").toLowerCase();
+      const url = (e.url || "").toLowerCase();
+      let rank = 0;
+      if (host && url.includes(host)) rank = 3;
+      else if (baseDomain && baseDomain.length > 3 && (url.includes(baseDomain) || title.includes(baseDomain.split(".")[0]))) {
+        rank = 2;
+      }
+      return {
+        kind: "saved_pw",
+        id: e.id,
+        title: e.title || e.url || "Login",
+        username: e.username || "",
+        badge: rank >= 2 ? "MATCH" : "KEY",
+        url: e.username || e.url || "",
+        rank,
+      };
+    });
+    items.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
+
+    state.picker = {
+      kind: "saved_pw",
+      items,
+      visible: [],
+      folderPath: [],
+      query: "",
+      searchScope: "all",
+      searching: false,
+      cursor: 0,
+      pendingKey: "",
+      pendingTimer: null,
+    };
+
+    hud.pickerWrap.classList.add("otp-side");
+    hud.pickerInput.value = "";
+    hud.pickerInput.placeholder = "/ filter saved logins · Enter fill · Shift+Enter login";
+    hud.pickerWrap.style.display = "flex";
+    setMode(MODES.PICKER);
+
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
+
+    hud.pickerInput.blur();
+    refreshPickerVisible();
+  }
+
+  function openOnePasswordOverlay(entries) {
+    if (!hud) mountHud();
+    toggleHelp(false);
+    cancelHints(false);
+
+    const host = (window.location.hostname || "").toLowerCase().replace(/^www\./, "");
+    const baseDomain = host.split(".").slice(-2).join(".");
+    const items = (Array.isArray(entries) ? entries : []).map((e) => {
+      const title = (e.title || "").toLowerCase();
+      const urls = Array.isArray(e.urls) ? e.urls : [];
+      let rank = 0;
+      for (const u of urls) {
+        const ul = String(u || "").toLowerCase();
+        if (host && ul.includes(host)) rank = Math.max(rank, 3);
+        else if (baseDomain && baseDomain.length > 3 && ul.includes(baseDomain)) rank = Math.max(rank, 2);
+      }
+      if (rank === 0 && baseDomain && baseDomain.length > 3 && title.includes(baseDomain.split(".")[0])) {
+        rank = 1;
+      }
+      return {
+        kind: "1password",
+        id: e.id,
+        title: e.title || "Login",
+        username: e.username || "",
+        badge: rank >= 2 ? "MATCH" : "1P",
+        url: e.username || (urls[0] || ""),
+        rank,
+      };
+    });
+    items.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
+
+    state.picker = {
+      kind: "1password",
+      items,
+      visible: [],
+      folderPath: [],
+      query: "",
+      searchScope: "all",
+      searching: false,
+      cursor: 0,
+      pendingKey: "",
+      pendingTimer: null,
+    };
+
+    hud.pickerWrap.classList.add("otp-side");
+    hud.pickerInput.value = "";
+    hud.pickerInput.placeholder = "/ filter 1Password logins · Enter fill · Shift+Enter login";
+    hud.pickerWrap.style.display = "flex";
+    setMode(MODES.PICKER);
+
+    try {
+      if (typeof hud.host.showPopover === "function") {
+        if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+        hud.host.showPopover();
+      }
+    } catch (_) {}
+
+    hud.pickerInput.blur();
+    refreshPickerVisible();
+  }
+
+  function setNativeInputValue(input, value) {
+    try {
+      const proto =
+        input.tagName === "TEXTAREA"
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(input, value);
+      else input.value = value;
+    } catch (_) {
+      input.value = value;
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function fillOnePasswordCredentials(creds, autoSubmit) {
+    if (!creds) return;
+    const pwInputs = queryAllDeep('input[type="password"]:not([disabled])').filter((el) =>
+      isVisible(el)
+    );
+    const pwInput = pwInputs[0] || null;
+
+    const userSelectors = [
+      'input[autocomplete="username"]:not([disabled])',
+      'input[autocomplete="email"]:not([disabled])',
+      'input[type="email"]:not([disabled])',
+      'input[name*="email" i]:not([disabled])',
+      'input[name*="user" i]:not([disabled])',
+      'input[name*="login" i]:not([disabled])',
+      'input[id*="email" i]:not([disabled])',
+      'input[id*="user" i]:not([disabled])',
+      'input[type="text"]:not([disabled])',
+    ];
+    let userInput = null;
+    for (const sel of userSelectors) {
+      for (const el of queryAllDeep(sel)) {
+        if (el !== pwInput && isVisible(el)) {
+          userInput = el;
+          break;
+        }
+      }
+      if (userInput) break;
+    }
+
+    let filled = [];
+    if (userInput && creds.username) {
+      state.allowInsert = true;
+      userInput.focus();
+      setNativeInputValue(userInput, creds.username);
+      filled.push("username");
+    }
+    if (pwInput && creds.password) {
+      state.allowInsert = true;
+      pwInput.focus();
+      setNativeInputValue(pwInput, creds.password);
+      filled.push("password");
+    }
+
+    if (filled.length === 0) {
+      showToast(`1Password: no login inputs found on page`, 2600, true);
+      return;
+    }
+
+    if (autoSubmit) {
+      const anchor = pwInput || userInput;
+      const form = anchor && (anchor.form || (anchor.closest && anchor.closest("form")));
+      if (form) {
+        setTimeout(() => {
+          if (typeof form.requestSubmit === "function") form.requestSubmit();
+          else form.submit();
+        }, 50);
+      }
+    }
+
+    const otpNote = creds.totp ? " · 2FA code copied" : "";
+    showToast(`1Password filled ${filled.join(" + ")} (${creds.title})${otpNote}`, 2800);
+  }
+
   function openOtpOverlay(entries) {
     if (!hud) mountHud();
     toggleHelp(false);
@@ -379,6 +576,18 @@
     const item = state.picker.visible[state.picker.cursor];
     if (!item) return;
 
+    if (item.kind === "saved_pw") {
+      closeLibraryPicker();
+      ipcSend({ type: "fill_saved_password", id: item.id, auto_submit: Boolean(newTab) });
+      return;
+    }
+
+    if (item.kind === "1password") {
+      closeLibraryPicker();
+      ipcSend({ type: "fill_one_password", id: item.id, auto_submit: Boolean(newTab) });
+      return;
+    }
+
     if (item.kind === "otp") {
       const targetInput = state.picker.targetInput;
       closeLibraryPicker();
@@ -607,6 +816,16 @@
       }
       hud.pickerPrefix.textContent =
         state.picker.searchScope === "all" || state.picker.usedFallback ? "ALL /" : "/";
+    } else if (state.picker.kind === "saved_pw") {
+      hud.pickerTitle.textContent = isSearch
+        ? "PASSWORDS — SEARCH"
+        : "PASSWORDS (Enter fill · Shift+Enter login)";
+      hud.pickerPrefix.textContent = "/";
+    } else if (state.picker.kind === "1password") {
+      hud.pickerTitle.textContent = isSearch
+        ? "1PASSWORD — SEARCH"
+        : "1PASSWORD (Enter fill · Shift+Enter login)";
+      hud.pickerPrefix.textContent = "/";
     } else if (state.picker.kind === "otp") {
       hud.pickerTitle.textContent = isSearch ? "2FA QUICK FILL — SEARCH" : "2FA QUICK FILL (Enter fill · Shift+Enter submit)";
       hud.pickerPrefix.textContent = "/";
@@ -648,7 +867,7 @@
       if (item.kind === "folder") {
         badge.className = "picker-badge picker-badge-folder";
         badge.textContent = "▸ DIR";
-      } else if (item.kind === "quickmark" || item.kind === "otp") {
+      } else if (item.kind === "quickmark" || item.kind === "otp" || item.kind === "1password" || item.kind === "saved_pw") {
         badge.className = "picker-badge picker-badge-qm";
         badge.textContent = item.badge || "";
       } else if (item.kind === "history") {

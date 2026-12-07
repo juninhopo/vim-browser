@@ -136,6 +136,15 @@
       case "totp":
         ipcSend({ type: "open_otp" });
         break;
+      case "1p":
+      case "1password":
+        ipcSend({ type: "request_one_password" });
+        break;
+      case "passwords":
+      case "pass":
+      case "pw":
+        ipcSend({ type: "open_passwords" });
+        break;
       case "scan-qr":
       case "qr":
         startHints("scan_qr");
@@ -352,8 +361,14 @@
         ipcSend({ type: "request_library", kind: "history" });
       } else if (seq === "gd") {
         ipcSend({ type: "open_downloads" });
+      } else if (seq === "g1") {
+        ipcSend({ type: "request_one_password" });
       } else if (seq === "g2") {
         ipcSend({ type: "open_otp" });
+      } else if (seq === "g3") {
+        ipcSend({ type: "open_passwords" });
+      } else if (seq === "gl") {
+        ipcSend({ type: "request_passwords_overlay" });
       } else if (seq === "go") {
         ipcSend({ type: "request_otp_overlay" });
       } else if (seq === "gq") {
@@ -723,10 +738,22 @@
         ipcSend({ type: "toggle_sidebar" });
         return;
       }
+      if (e.key === "1") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "request_one_password" });
+        return;
+      }
       if (e.key === "2") {
         e.preventDefault();
         e.stopImmediatePropagation();
         ipcSend({ type: "request_otp_overlay" });
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        ipcSend({ type: "request_passwords_overlay" });
         return;
       }
     }
