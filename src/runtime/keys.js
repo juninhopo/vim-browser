@@ -879,6 +879,16 @@
       setMode(MODES.NORMAL);
     }
 
+    if (
+      state.mode === MODES.NORMAL &&
+      typeof window.__VIM_FILES_HANDLE_KEY__ === "function"
+    ) {
+      if (e.key === "/") state.allowInsert = true;
+      if (window.__VIM_FILES_HANDLE_KEY__(e, ipcSend)) {
+        return;
+      }
+    }
+
     handleNormalKey(e);
   }
 

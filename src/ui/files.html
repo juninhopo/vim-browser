@@ -217,7 +217,13 @@
 
       const IMG_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
 
+      let runtimeIpcSend = null;
+
       function ipcSend(payload) {
+        if (typeof runtimeIpcSend === "function") {
+          runtimeIpcSend(payload);
+          return;
+        }
         try {
           if (window.ipc && typeof window.ipc.postMessage === "function") {
             window.ipc.postMessage(JSON.stringify({ ...payload, token: IPC_TOKEN }));
@@ -317,31 +323,10 @@
         }
       });
 
-      window.addEventListener("keydown", (e) => {
-        if (state.searching) return;
-
-        if (e.ctrlKey && !e.metaKey && !e.altKey) {
-          if (e.key === "h" || e.key === "H") {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            ipcSend({ type: "focus_sidebar" });
-            return;
-          }
-          if (e.key === "b" || e.key === "B") {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            ipcSend({ type: "toggle_sidebar" });
-            return;
-          }
-          return;
-        }
-        if (e.metaKey && !e.altKey && !e.ctrlKey) {
-          if (e.key === "=" || e.key === "+") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: 0.1 }); return; }
-          if (e.key === "-") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: -0.1 }); return; }
-          if (e.key === "0") { e.preventDefault(); e.stopImmediatePropagation(); ipcSend({ type: "zoom", delta: 0.0 }); return; }
-          return;
-        }
-        if (e.altKey) return;
+      window.__VIM_FILES_HANDLE_KEY__ = (e, sendFn) => {
+        if (typeof sendFn === "function") runtimeIpcSend = sendFn;
+        if (state.searching) return false;
+        if (e.ctrlKey || e.metaKey || e.altKey) return false;
 
         const key = e.key;
         const cur = state.visible[state.cursor];
@@ -354,8 +339,9 @@
             e.stopImmediatePropagation();
             state.cursor = 0;
             render();
-            return;
+            return true;
           }
+          return false;
         }
 
         switch (key) {
@@ -367,7 +353,7 @@
               state.cursor = (state.cursor + 1) % state.visible.length;
               render();
             }
-            break;
+            return true;
           case "k":
           case "ArrowUp":
             e.preventDefault();
@@ -376,13 +362,12 @@
               state.cursor = (state.cursor - 1 + state.visible.length) % state.visible.length;
               render();
             }
-            break;
+            return true;
           case "g":
-            e.preventDefault();
-            e.stopImmediatePropagation();
+            // Only intercept gg; let g2 / gd / g, / gm fall through if second key isn't g.
             state.pendingG = true;
             state.pendingTimer = setTimeout(() => { state.pendingG = false; }, 800);
-            break;
+            return false;
           case "G":
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -390,54 +375,54 @@
               state.cursor = state.visible.length - 1;
               render();
             }
-            break;
+            return true;
           case "l":
           case "ArrowRight":
           case "Enter":
             e.preventDefault();
             e.stopImmediatePropagation();
             openItem(cur, e.shiftKey);
-            break;
+            return true;
           case "o":
             e.preventDefault();
             e.stopImmediatePropagation();
             openItem(cur, true);
-            break;
+            return true;
           case "O":
             e.preventDefault();
             e.stopImmediatePropagation();
             if (cur) ipcSend({ type: "open_downloaded_file", path: cur.path });
-            break;
+            return true;
           case "h":
           case "ArrowLeft":
           case "Backspace":
             e.preventDefault();
             e.stopImmediatePropagation();
             if (PARENT_PATH) ipcSend({ type: "navigate", url: `file://${PARENT_PATH}` });
-            break;
+            return true;
           case "r":
             e.preventDefault();
             e.stopImmediatePropagation();
             if (cur) ipcSend({ type: "reveal_downloaded_file", path: cur.path });
-            break;
+            return true;
           case "y":
             e.preventDefault();
             e.stopImmediatePropagation();
             if (cur) ipcSend({ type: "copy_text", text: cur.path });
-            break;
+            return true;
           case ".":
             e.preventDefault();
             e.stopImmediatePropagation();
             state.showHidden = !state.showHidden;
             state.cursor = 0;
             render();
-            break;
+            return true;
           case "/":
             e.preventDefault();
             e.stopImmediatePropagation();
             filterInput.focus();
             filterInput.select();
-            break;
+            return true;
           case "Escape":
             if (filterInput.value) {
               e.preventDefault();
@@ -445,10 +430,12 @@
               filterInput.value = "";
               state.cursor = 0;
               render();
+              return true;
             }
-            break;
+            return false;
         }
-      }, true);
+        return false;
+      };
 
       window.__SET_THEME__ = (theme) => {
         document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
