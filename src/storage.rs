@@ -472,8 +472,14 @@ impl Store {
             .collect()
     }
 
-    /// Writes `vim-browser-data.json` and `vim-browser-otp-backup.txt` into a single target folder.
-    pub fn write_backup_to_path(&self, raw_path: &str, otp_lines: &str) -> Result<String, String> {
+    /// Writes `vim-browser-data.json`, `vim-browser-otp-backup.txt`, and `vim-browser-passwords-backup.csv`
+    /// into a single target folder.
+    pub fn write_backup_to_path(
+        &self,
+        raw_path: &str,
+        otp_lines: &str,
+        pw_csv: &str,
+    ) -> Result<String, String> {
         if !is_backup_path_available(raw_path) {
             return Err(format!("path not mounted/available: {raw_path}"));
         }
@@ -488,11 +494,19 @@ impl Store {
             fs::write(dir.join("vim-browser-otp-backup.txt"), otp_lines)
                 .map_err(|e| format!("write otp failed: {e}"))?;
         }
+        if !pw_csv.trim().is_empty() {
+            fs::write(dir.join("vim-browser-passwords-backup.csv"), pw_csv)
+                .map_err(|e| format!("write passwords failed: {e}"))?;
+        }
         Ok(dir.display().to_string())
     }
 
     /// Runs backup across all currently available configured paths.
-    pub fn backup_all_available(&self, otp_lines: &str) -> (usize, usize, Vec<String>) {
+    pub fn backup_all_available(
+        &self,
+        otp_lines: &str,
+        pw_csv: &str,
+    ) -> (usize, usize, Vec<String>) {
         let mut ok_count = 0usize;
         let mut skipped = 0usize;
         let mut errors = Vec::new();
@@ -501,7 +515,7 @@ impl Store {
                 skipped += 1;
                 continue;
             }
-            match self.write_backup_to_path(p, otp_lines) {
+            match self.write_backup_to_path(p, otp_lines, pw_csv) {
                 Ok(_) => ok_count += 1,
                 Err(e) => errors.push(e),
             }

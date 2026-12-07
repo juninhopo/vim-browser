@@ -282,10 +282,12 @@
         ipcSend({ type: "new_tab", url: link.href });
         return;
       }
-      // Use a real native macOS NSEvent click so isTrusted === true (works on YouTube Skip Ad,
-      // Shadow DOM buttons, and anti-bot controls that ignore synthetic JS el.click()).
+      // Use a real native macOS NSEvent click on the main window so isTrusted === true
+      // (works on YouTube Skip Ad and anti-bot controls). Inside child popup windows
+      // (window.opener !== null, e.g. Google Sign-In), use el.click() directly so we
+      // don't send coordinates to the parent NSWindow.
       const r = item.rect;
-      if (r && r.width > 0 && r.height > 0) {
+      if (!window.opener && r && r.width > 0 && r.height > 0) {
         const cx = r.left + r.width * 0.5;
         const cy = r.top + r.height * 0.5;
         ipcSend({ type: "native_click", x: cx, y: cy });

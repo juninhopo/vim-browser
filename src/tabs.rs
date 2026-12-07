@@ -320,7 +320,21 @@ impl TabManager {
             .with_visible(activate)
             .with_initialization_script(runtime_js)
             .with_initialization_script(INSPECTOR_JS)
-            .with_new_window_req_handler(move |url, _features| {
+            .with_new_window_req_handler(move |url, features| {
+                // OAuth / Sign-in popups (e.g. accounts.google.com/gsi/select) require a real
+                // window.opener relationship to postMessage the auth token back to the parent tab.
+                let lower = url.to_lowercase();
+                let is_oauth_popup = features.size.is_some()
+                    || lower.contains("accounts.google.com")
+                    || lower.contains("appleid.apple.com")
+                    || lower.contains("/gsi/")
+                    || lower.contains("/oauth")
+                    || lower.contains("login.microsoftonline.com");
+
+                if is_oauth_popup {
+                    return NewWindowResponse::Allow;
+                }
+
                 if url.starts_with("http://") || url.starts_with("https://") {
                     let _ = popup_proxy.send_event(UserEvent::Ipc {
                         tab_id: id,
@@ -1801,6 +1815,7 @@ impl TabManager {
     pub fn push_passwords_if_open(
         &self,
         vault: &PasswordVault,
+        backup_paths: &[crate::storage::BackupPathStatus],
         notice: Option<&str>,
         is_err: bool,
     ) {
@@ -1808,12 +1823,13 @@ impl TabManager {
             return;
         };
         let list = vault.summaries();
-        if let (Ok(l_json), Ok(n_json)) = (
+        if let (Ok(l_json), Ok(b_json), Ok(n_json)) = (
             serde_json::to_string(&list),
+            serde_json::to_string(backup_paths),
             serde_json::to_string(&notice),
         ) {
             let script = format!(
-                "window.__PASSWORDS_UPDATE__ && window.__PASSWORDS_UPDATE__({l_json}, {n_json}, {is_err});"
+                "window.__PASSWORDS_UPDATE__ && window.__PASSWORDS_UPDATE__({l_json}, {b_json}, {n_json}, {is_err});"
             );
             let _ = tab.webview.evaluate_script(&script);
         }

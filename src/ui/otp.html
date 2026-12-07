@@ -1154,6 +1154,7 @@
           clearPending();
           if (seq === "gg") { e.preventDefault(); state.cursor = 0; render(); }
           else if (seq === "g,") { e.preventDefault(); ipcSend({ type: "open_settings" }); }
+          else if (seq === "g3") { e.preventDefault(); ipcSend({ type: "open_passwords" }); }
           else if (seq === "gd") { e.preventDefault(); ipcSend({ type: "open_downloads" }); }
           else if (seq === "gm") { e.preventDefault(); ipcSend({ type: "open_dashboard" }); }
           else if (seq === "dd" && cur) { e.preventDefault(); askConfirmDelete(cur); }

@@ -483,7 +483,12 @@ fn main() -> wry::Result<()> {
                                     .map(|a| a.to_otpauth_uri())
                                     .collect::<Vec<_>>()
                                     .join("\n");
-                                let (backed, _, _) = store.backup_all_available(&otp_lines);
+                                let pw_csv = if pw_vault.entries.is_empty() {
+                                    String::new()
+                                } else {
+                                    pw_vault.to_csv()
+                                };
+                                let (backed, _, _) = store.backup_all_available(&otp_lines, &pw_csv);
                                 let msg = if added > 0 {
                                     if backed > 0 {
                                         format!("Added 2FA from QR & backed up to {backed} path(s) — press g2")
@@ -544,12 +549,17 @@ fn main() -> wry::Result<()> {
                     .map(|a| a.to_otpauth_uri())
                     .collect::<Vec<_>>()
                     .join("\n");
+                let pw_csv = if pw_vault.entries.is_empty() {
+                    String::new()
+                } else {
+                    pw_vault.to_csv()
+                };
 
                 let mut newly_backed = Vec::new();
                 for st in &statuses {
                     if st.available && !mounted_backup_paths.contains(&st.path) {
                         mounted_backup_paths.insert(st.path.clone());
-                        if store.write_backup_to_path(&st.path, &otp_lines).is_ok() {
+                        if store.write_backup_to_path(&st.path, &otp_lines, &pw_csv).is_ok() {
                             newly_backed.push(st.path.clone());
                         }
                     } else if !st.available {
@@ -561,6 +571,7 @@ fn main() -> wry::Result<()> {
                     log_line(&msg);
                     tab_manager.toast_active(&msg, false);
                     tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                    tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
                 }
             }
             Event::UserEvent(UserEvent::Ipc { tab_id, msg }) => {
@@ -767,11 +778,21 @@ fn main() -> wry::Result<()> {
                     if let Err(err) = tab_manager.open_passwords_tab(&window, &proxy) {
                         eprintln!("failed to open passwords: {err}");
                     } else {
-                        tab_manager.push_passwords_if_open(&pw_vault, None, false);
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            None,
+                            false,
+                        );
                     }
                 }
                 IpcMessage::RequestPasswords => {
-                    tab_manager.push_passwords_if_open(&pw_vault, None, false);
+                    tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        &store.backup_paths_status(),
+                        None,
+                        false,
+                    );
                 }
                 IpcMessage::RequestPasswordsOverlay => {
                     tab_manager.push_passwords_overlay_to_active(&pw_vault);
@@ -794,12 +815,32 @@ fn main() -> wry::Result<()> {
                     password,
                     notes,
                 } => match pw_vault.add(&title, &url, &username, &password, &notes) {
-                    Ok(_) => tab_manager.push_passwords_if_open(
+                    Ok(_) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let (backed, _, _) = store.backup_all_available(&otp_lines, &pw_vault.to_csv());
+                        let msg = if backed > 0 {
+                            format!("Saved login to Keychain & auto-backed up to {backed} path(s)")
+                        } else {
+                            "Saved login to macOS Keychain".to_string()
+                        };
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    }
+                    Err(err) => tab_manager.push_passwords_if_open(
                         &pw_vault,
-                        Some("Saved login to macOS Keychain"),
-                        false,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
                     ),
-                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
                 },
                 IpcMessage::UpdatePassword {
                     id,
@@ -809,13 +850,28 @@ fn main() -> wry::Result<()> {
                     password,
                     notes,
                 } => match pw_vault.update(id, &title, &url, &username, &password, &notes) {
-                    Ok(true) => tab_manager.push_passwords_if_open(
-                        &pw_vault,
-                        Some("Updated login in macOS Keychain"),
-                        false,
-                    ),
+                    Ok(true) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let _ = store.backup_all_available(&otp_lines, &pw_vault.to_csv());
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            Some("Updated login in macOS Keychain"),
+                            false,
+                        );
+                    }
                     Ok(false) => {}
-                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                    Err(err) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
                 },
                 IpcMessage::RequestPasswordEdit { id } => {
                     if let Some(entry) = pw_vault.get(id) {
@@ -827,41 +883,94 @@ fn main() -> wry::Result<()> {
                         let _ = ipc::copy_text(&entry.password);
                         tab_manager.push_passwords_if_open(
                             &pw_vault,
+                            &store.backup_paths_status(),
                             Some(&format!("Copied password for {}", entry.title)),
                             false,
                         );
                     }
                 }
                 IpcMessage::RemovePassword { id } => match pw_vault.remove(id) {
-                    Ok(true) => tab_manager.push_passwords_if_open(
-                        &pw_vault,
-                        Some("Removed login (press u to undo)"),
-                        false,
-                    ),
+                    Ok(true) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let _ = store.backup_all_available(&otp_lines, &pw_csv);
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            Some("Removed login (press u to undo)"),
+                            false,
+                        );
+                    }
                     Ok(false) => {}
-                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                    Err(err) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
                 },
                 IpcMessage::UndoPassword => match pw_vault.undo_remove() {
-                    Ok(Some(label)) => tab_manager.push_passwords_if_open(
-                        &pw_vault,
-                        Some(&format!("Restored login: {label}")),
-                        false,
-                    ),
+                    Ok(Some(label)) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let _ = store.backup_all_available(&otp_lines, &pw_vault.to_csv());
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            Some(&format!("Restored login: {label}")),
+                            false,
+                        );
+                    }
                     Ok(None) => tab_manager.push_passwords_if_open(
                         &pw_vault,
+                        &store.backup_paths_status(),
                         Some("Nothing to undo"),
                         true,
                     ),
-                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
-                },
-                IpcMessage::ImportPasswords { input } => match pw_vault.import_csv_or_file(&input) {
-                    Ok(n) => tab_manager.push_passwords_if_open(
-                        &pw_vault,
-                        Some(&format!("Imported {n} new logins into macOS Keychain")),
-                        false,
-                    ),
                     Err(err) => tab_manager.push_passwords_if_open(
                         &pw_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::ImportPasswords { input } => match pw_vault.import_csv_or_file(&input) {
+                    Ok(n) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let (backed, _, _) = store.backup_all_available(&otp_lines, &pw_vault.to_csv());
+                        let msg = if backed > 0 {
+                            format!("Imported {n} logins & auto-backed up to {backed} path(s)")
+                        } else {
+                            format!("Imported {n} new logins into macOS Keychain")
+                        };
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &store.backup_paths_status(),
+                            Some(&msg),
+                            false,
+                        );
+                    }
+                    Err(err) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        &store.backup_paths_status(),
                         Some(&format!("Import failed: {err}")),
                         true,
                     ),
@@ -869,10 +978,16 @@ fn main() -> wry::Result<()> {
                 IpcMessage::ExportPasswords => match pw_vault.export_csv_to_downloads() {
                     Ok((path, n)) => tab_manager.push_passwords_if_open(
                         &pw_vault,
+                        &store.backup_paths_status(),
                         Some(&format!("Exported {n} logins to {path}")),
                         false,
                     ),
-                    Err(err) => tab_manager.push_passwords_if_open(&pw_vault, Some(&err), true),
+                    Err(err) => tab_manager.push_passwords_if_open(
+                        &pw_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
                 },
                 IpcMessage::GeneratePassword => {
                     let pw = passwords::generate_strong_password(20);
@@ -890,7 +1005,12 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let (backed, _, _) = store.backup_all_available(&otp_lines);
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let (backed, _, _) = store.backup_all_available(&otp_lines, &pw_csv);
                         let msg = if backed > 0 {
                             format!("Saved to Keychain & auto-backed up to {backed} path(s)")
                         } else {
@@ -924,7 +1044,12 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let (backed, _, _) = store.backup_all_available(&otp_lines);
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let (backed, _, _) = store.backup_all_available(&otp_lines, &pw_csv);
                         let msg = if backed > 0 {
                             format!("Imported {n} 2FA accounts & auto-backed up to {backed} path(s)")
                         } else {
@@ -955,7 +1080,12 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let _ = store.backup_all_available(&otp_lines);
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let _ = store.backup_all_available(&otp_lines, &pw_csv);
                         tab_manager.push_otp_if_open(
                             &otp_vault,
                             &store.backup_paths_status(),
@@ -979,7 +1109,12 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let _ = store.backup_all_available(&otp_lines);
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let _ = store.backup_all_available(&otp_lines, &pw_csv);
                         tab_manager.push_otp_if_open(
                             &otp_vault,
                             &store.backup_paths_status(),
@@ -1063,25 +1198,34 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
                         let msg = if storage::is_backup_path_available(&path) {
                             mounted_backup_paths.insert(path.trim().to_string());
-                            match store.write_backup_to_path(&path, &otp_lines) {
+                            match store.write_backup_to_path(&path, &otp_lines, &pw_csv) {
                                 Ok(dest) => format!("Added & backed up immediately to {dest}"),
                                 Err(e) => format!("Added path, backup error: {e}"),
                             }
                         } else {
                             format!("Added {path} (disconnected — will auto-backup when mounted)")
                         };
-                        tab_manager.push_otp_if_open(
-                            &otp_vault,
-                            &store.backup_paths_status(),
-                            Some(&msg),
-                            false,
-                        );
+                        let statuses = store.backup_paths_status();
+                        tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                        tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
                     } else {
+                        let statuses = store.backup_paths_status();
                         tab_manager.push_otp_if_open(
                             &otp_vault,
-                            &store.backup_paths_status(),
+                            &statuses,
+                            Some("Path already added or empty"),
+                            true,
+                        );
+                        tab_manager.push_passwords_if_open(
+                            &pw_vault,
+                            &statuses,
                             Some("Path already added or empty"),
                             true,
                         );
@@ -1090,21 +1234,17 @@ fn main() -> wry::Result<()> {
                 IpcMessage::RemoveBackupPath { path } => {
                     store.remove_backup_path(&path);
                     mounted_backup_paths.remove(&path);
-                    tab_manager.push_otp_if_open(
-                        &otp_vault,
-                        &store.backup_paths_status(),
-                        Some(&format!("Removed backup path: {path}")),
-                        false,
-                    );
+                    let statuses = store.backup_paths_status();
+                    let msg = format!("Removed backup path: {path}");
+                    tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                    tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
                 }
                 IpcMessage::RunBackupNow => {
+                    let statuses = store.backup_paths_status();
                     if store.data.config.backup_paths.is_empty() {
-                        tab_manager.push_otp_if_open(
-                            &otp_vault,
-                            &store.backup_paths_status(),
-                            Some("Add at least one backup path first (press P)"),
-                            true,
-                        );
+                        let msg = "Add at least one backup path first (press P)";
+                        tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(msg), true);
+                        tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(msg), true);
                     } else {
                         let otp_lines = otp_vault
                             .accounts
@@ -1112,7 +1252,12 @@ fn main() -> wry::Result<()> {
                             .map(|a| a.to_otpauth_uri())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let (ok, skipped, errs) = store.backup_all_available(&otp_lines);
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let (ok, skipped, errs) = store.backup_all_available(&otp_lines, &pw_csv);
                         let (msg, is_err) = if !errs.is_empty() && ok == 0 {
                             (format!("Backup failed: {}", errs.join("; ")), true)
                         } else if ok == 0 {
@@ -1129,12 +1274,8 @@ fn main() -> wry::Result<()> {
                             (format!("Backed up to all {ok} location(s)!"), false)
                         };
                         tab_manager.toast_active(&msg, is_err);
-                        tab_manager.push_otp_if_open(
-                            &otp_vault,
-                            &store.backup_paths_status(),
-                            Some(&msg),
-                            is_err,
-                        );
+                        tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), is_err);
+                        tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), is_err);
                     }
                 }
                 IpcMessage::UpdateMeta { title, url } => {
