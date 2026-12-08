@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d111a;
+      color: #e5e7eb;
+      font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 100%;
+      padding: 0 10px;
+      border-top: 1px solid #1f2937;
+    }
+    .mode {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      background: #34d399;
+      color: #090c12;
+    }
+    .mode[data-mode="INSERT"] { background: #f59e0b; color: #090c12; }
+    .mode[data-mode="COMMAND"], .mode[data-mode="FIND"] { background: #38bdf8; color: #090c12; }
+    .mode[data-mode="HINTS"] { background: #facc15; color: #090c12; }
+    .mode[data-mode="VISUAL"] { background: #c084fc; color: #090c12; }
+    .mode[data-mode="INSPECT"] { background: #fb7185; color: #090c12; }
+    .mode[data-mode="PASS"] { background: #64748b; color: #ffffff; }
+    .tab-count {
+      flex: 0 0 auto;
+      color: #34d399;
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .load-spin {
+      display: none;
+      flex: 0 0 auto;
+      width: 10px;
+      height: 10px;
+      border: 1.5px solid rgba(52, 211, 153, 0.25);
+      border-top-color: #34d399;
+      border-right-color: #38bdf8;
+      border-radius: 50%;
+      animation: vim-spin 0.7s linear infinite;
+    }
+    @keyframes vim-spin { to { transform: rotate(360deg); } }
+    .url {
+      flex: 1;
+      min-width: 0;
+      color: #94a3b8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toast {
+      display: none;
+      flex: 0 1 auto;
+      max-width: 48%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #34d399;
+      font-weight: 600;
+    }
+    .toast.err { color: #f87171; }
+    .find-count {
+      display: none;
+      flex: 0 0 auto;
+      color: #facc15;
+      font-weight: 700;
+    }
+    .keys {
+      flex: 0 0 auto;
+      color: #38bdf8;
+      font-weight: 700;
+    }
+    .scroll {
+      flex: 0 0 auto;
+      color: #64748b;
+      font-weight: 700;
+      font-size: 10.5px;
+      min-width: 28px;
+      text-align: right;
+    }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    html[data-theme="light"] .bar { border-top-color: #cbd5e1; }
+    html[data-theme="light"] .tab-count { color: #059669; }
+    html[data-theme="light"] .url { color: #475569; }
+    html[data-theme="light"] .toast { color: #059669; }
+    html[data-theme="light"] .toast.err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="mode" id="mode" data-mode="NORMAL">NORMAL</span>
+    <span class="tab-count" id="tabCount"></span>
+    <span class="load-spin" id="loadSpin"></span>
+    <span class="url" id="url"></span>
+    <span class="toast" id="toast"></span>
+    <span class="find-count" id="findCount"></span>
+    <span class="keys" id="keys"></span>
+    <span class="scroll" id="scroll">TOP</span>
+  </div>
+  <script>
+    (() => {
+      const modeEl = document.getElementById("mode");
+      const tabCountEl = document.getElementById("tabCount");
+      const loadSpin = document.getElementById("loadSpin");
+      const urlEl = document.getElementById("url");
+      const toastEl = document.getElementById("toast");
+      const findEl = document.getElementById("findCount");
+      const keysEl = document.getElementById("keys");
+      const scrollEl = document.getElementById("scroll");
+      let toastTimer = null;
+
+      window.__SET_THEME__ = (theme) => {
+        document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+      };
+
+      window.__STATUSBAR_UPDATE__ = (p) => {
+        if (!p) return;
+        if (typeof p.mode === "string") {
+          modeEl.textContent = p.modeLabel || p.mode;
+          modeEl.dataset.mode = p.mode;
+        }
+        if (typeof p.tabCount === "string") {
+          tabCountEl.textContent = p.tabCount;
+          tabCountEl.style.display = p.tabCount ? "inline-block" : "none";
+        }
+        if (typeof p.loading === "boolean") {
+          loadSpin.style.display = p.loading ? "inline-block" : "none";
+        }
+        if (typeof p.url === "string") {
+          urlEl.textContent = p.url;
+        }
+        if (typeof p.findCount === "string") {
+          findEl.textContent = p.findCount;
+          findEl.style.display = p.findCount ? "inline-block" : "none";
+        }
+        if (typeof p.keys === "string") {
+          keysEl.textContent = p.keys;
+        }
+        if (typeof p.scroll === "string") {
+          scrollEl.textContent = p.scroll;
+        }
+        if (typeof p.toast === "string") {
+          if (toastTimer) clearTimeout(toastTimer);
+          if (p.toast) {
+            toastEl.textContent = p.toast;
+            toastEl.className = p.toastErr ? "toast err" : "toast";
+            toastEl.style.display = "inline-block";
+            toastTimer = setTimeout(() => {
+              toastEl.style.display = "none";
+            }, Number(p.toastMs) || 2200);
+          } else {
+            toastEl.style.display = "none";
+          }
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

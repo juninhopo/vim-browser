@@ -1004,7 +1004,7 @@
       ),
       h(
         "div",
-        { class: "dock" },
+        { class: "dock", id: "dock" },
         h("div", { class: "cmd-suggest", id: "cmdSuggest" }),
         h("div", { class: "tab-strip", id: "tabStrip" }),
         h(
@@ -1035,7 +1035,9 @@
     );
     shadow.appendChild(hudRoot);
     // Belt-and-suspenders CSSOM display:none so hidden overlays can never leak even if CSP blocks <style>.
-    for (const hid of ["hintsLayer", "scrollTrack", "dlCard", "pickerWrap", "help", "voicePill", "cmdSuggest", "cmdWrap"]) {
+    // `.dock` stays hidden unless COMMAND (:) or FIND (/) is open because the native 28px statusbar WebView
+    // permanently renders mode/URL/toast/scroll below the page viewport (zero overlap on any site!).
+    for (const hid of ["dock", "hintsLayer", "scrollTrack", "dlCard", "pickerWrap", "help", "voicePill", "cmdSuggest", "cmdWrap"]) {
       const el = shadow.getElementById(hid);
       if (el) el.style.display = "none";
     }
@@ -1501,6 +1503,7 @@
     hud = {
       host,
       rootEl: shadow.getElementById("hudRoot"),
+      dockEl: shadow.getElementById("dock"),
       hintsLayer: shadow.getElementById("hintsLayer"),
       tabStrip: shadow.getElementById("tabStrip"),
       tabCountEl: shadow.getElementById("tabCount"),
@@ -1761,60 +1764,10 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function applyBottomHudClearance() {
-    // Prevent our 28px bottom HUD bar from overlapping fixed-height 100vh/100% app shells
-    // (WhatsApp Web #app, Slack, Discord, ChatGPT, Gemini).
-    const body = document.body;
-    const html = document.documentElement;
-    if (!body || !html) return;
-
-    let adjustedChild = false;
-    for (const child of body.children) {
-      if (hud && child === hud.host) continue;
-      const cs = window.getComputedStyle(child);
-      if (cs.display === "none") continue;
-      const r = child.getBoundingClientRect();
-      const isFullViewportChild =
-        r.top <= 4 &&
-        r.height >= window.innerHeight - 4 &&
-        r.width >= window.innerWidth * 0.8 &&
-        (cs.position === "absolute" ||
-          cs.position === "fixed" ||
-          cs.overflowY === "hidden" ||
-          window.getComputedStyle(html).overflowY === "hidden" ||
-          window.getComputedStyle(body).overflowY === "hidden");
-      if (isFullViewportChild) {
-        if (cs.position === "absolute" || cs.position === "fixed") {
-          child.style.setProperty("bottom", "28px", "important");
-        }
-        child.style.setProperty("height", "calc(100vh - 28px)", "important");
-        child.style.setProperty("max-height", "calc(100vh - 28px)", "important");
-        adjustedChild = true;
-      }
-    }
-    if (!adjustedChild) {
-      const hStyle = window.getComputedStyle(html);
-      const bStyle = window.getComputedStyle(body);
-      const isAppShell =
-        hStyle.overflowY === "hidden" ||
-        bStyle.overflowY === "hidden" ||
-        (Math.abs(body.getBoundingClientRect().height - window.innerHeight) <= 2 &&
-          html.scrollHeight <= window.innerHeight + 4);
-      if (isAppShell) {
-        body.style.setProperty("padding-bottom", "28px", "important");
-        body.style.setProperty("box-sizing", "border-box", "important");
-      }
-    }
-  }
-
   function onReady() {
     try {
       injectSlimScrollbar();
       mountHud();
-      applyBottomHudClearance();
-      setTimeout(applyBottomHudClearance, 800);
-      setTimeout(applyBottomHudClearance, 2500);
-      window.addEventListener("resize", applyBottomHudClearance);
     } catch (_) {}
     syncTitleAndUrl();
     ipcSend({ type: "ready" });

@@ -56,7 +56,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>VimBrowser uses your microphone for 100% offline local speech-to-text dictation (PT-BR &amp; EN).</string>
+  <string>VimBrowser uses your microphone for video calls (Google Meet, Slack, WhatsApp) and 100% offline local speech-to-text dictation.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>VimBrowser uses your camera for video calls (Google Meet, Zoom, Slack, WhatsApp).</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>VimBrowser uses your location only when you allow a website to access it.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

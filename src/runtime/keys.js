@@ -1037,15 +1037,17 @@
         }, 500);
       }
     }
+    ipcSend({ type: "status_update", scroll: hud.scrollEl.textContent });
   }
 
   function renderBuffers() {
     if (!hud) return;
-    if (state.mode === MODES.HINTS && state.hints) {
-      hud.keysEl.textContent = state.hints.typed.toUpperCase();
-    } else {
-      hud.keysEl.textContent = state.countBuffer + state.keyBuffer;
-    }
+    const keys =
+      state.mode === MODES.HINTS && state.hints
+        ? state.hints.typed.toUpperCase()
+        : state.countBuffer + state.keyBuffer;
+    hud.keysEl.textContent = keys;
+    ipcSend({ type: "status_update", keys });
   }
 
   function renderTabs() {
@@ -1062,15 +1064,20 @@
 
   function renderHud() {
     if (!hud) return;
+    let modeLabel = state.mode;
     if (state.mode === MODES.HINTS && state.hints) {
-      hud.modeEl.textContent = HINT_ACTION_LABELS[state.hints.action] || "HINTS";
+      modeLabel = HINT_ACTION_LABELS[state.hints.action] || "HINTS";
     } else if (state.mode === MODES.VISUAL && state.visual.lineMode) {
-      hud.modeEl.textContent = "V-LINE";
-    } else {
-      hud.modeEl.textContent = state.mode;
+      modeLabel = "V-LINE";
     }
+    hud.modeEl.textContent = modeLabel;
     hud.modeEl.dataset.mode = state.mode;
     hud.urlEl.textContent = window.location.href;
+    ipcSend({
+      type: "status_update",
+      mode: state.mode,
+      mode_label: modeLabel,
+    });
     renderBuffers();
     renderFindIndicator();
     updateScrollIndicator();

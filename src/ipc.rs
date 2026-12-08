@@ -196,8 +196,28 @@ pub enum IpcMessage {
         title: String,
         body: String,
         origin: String,
+        #[serde(default)]
+        notif_id: String,
     },
     ToggleAdblock,
+    StatusUpdate {
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        mode_label: Option<String>,
+        #[serde(default)]
+        scroll: Option<String>,
+        #[serde(default)]
+        keys: Option<String>,
+        #[serde(default)]
+        find_count: Option<String>,
+        #[serde(default)]
+        toast: Option<String>,
+        #[serde(default)]
+        toast_err: Option<bool>,
+        #[serde(default)]
+        toast_ms: Option<u64>,
+    },
     ImportChromeBookmarks,
     ImportChrome {
         #[serde(default)]

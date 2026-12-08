@@ -48,6 +48,7 @@ pub const INSPECTOR_JS: &str = include_str!("runtime/inspector_agent.js");
 pub const SUBFRAME_JS: &str = include_str!("runtime/subframe.js");
 pub const INSPECTOR_HTML: &str = include_str!("ui/inspector.html");
 pub const SIDEBAR_HTML: &str = include_str!("ui/sidebar.html");
+pub const STATUSBAR_HTML: &str = include_str!("ui/statusbar.html");
 pub const DASHBOARD_HTML: &str = include_str!("ui/dashboard.html");
 pub const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 pub const DOWNLOADS_HTML: &str = include_str!("ui/downloads.html");
@@ -238,10 +239,108 @@ fn is_running_in_app_bundle() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn request_macos_notification_auth() {
+static NOTIF_PROXY: OnceLock<tao::event_loop::EventLoopProxy<UserEvent>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn install_macos_notification_delegate(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+    use objc2::{class, msg_send, sel};
+
+    let _ = NOTIF_PROXY.set(proxy);
+
+    extern "C" fn will_present(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _center: *mut AnyObject,
+        _notif: *mut AnyObject,
+        completion: *mut AnyObject,
+    ) {
+        if !completion.is_null() {
+            unsafe {
+                // UNNotificationPresentationOptionBanner (1<<4) | Sound (1<<1) = 18
+                let block = completion as *const block2::Block<dyn Fn(usize)>;
+                (*block).call((18usize,));
+            }
+        }
+    }
+
+    extern "C" fn did_receive(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _center: *mut AnyObject,
+        response: *mut AnyObject,
+        completion: *mut AnyObject,
+    ) {
+        unsafe {
+            if !response.is_null() {
+                let notif: *mut AnyObject = msg_send![response, notification];
+                if !notif.is_null() {
+                    let req: *mut AnyObject = msg_send![notif, request];
+                    if !req.is_null() {
+                        let id_obj: *mut AnyObject = msg_send![req, identifier];
+                        if !id_obj.is_null() {
+                            let cstr: *const std::ffi::c_char = msg_send![id_obj, UTF8String];
+                            if !cstr.is_null() {
+                                let id_str = std::ffi::CStr::from_ptr(cstr).to_string_lossy();
+                                // Format: "vb-<tab_id>-<notif_id>-<ts>"
+                                let parts: Vec<&str> = id_str.splitn(4, '-').collect();
+                                if parts.len() >= 3 && parts[0] == "vb" {
+                                    if let Ok(tab_id) = parts[1].parse::<usize>() {
+                                        let notif_id = parts[2].to_string();
+                                        if let Some(p) = NOTIF_PROXY.get() {
+                                            let _ = p.send_event(UserEvent::NotificationClicked {
+                                                tab_id,
+                                                notif_id,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !completion.is_null() {
+                let block = completion as *const block2::Block<dyn Fn()>;
+                (*block).call(());
+            }
+        }
+    }
+
+    unsafe {
+        let cls_name = c"VimBrowserNotifDelegate";
+        let cls: &AnyClass = if let Some(existing) = AnyClass::get(cls_name) {
+            existing
+        } else {
+            let mut builder = ClassBuilder::new(cls_name, class!(NSObject))
+                .expect("failed to register VimBrowserNotifDelegate");
+            builder.add_method(
+                sel!(userNotificationCenter:willPresentNotification:withCompletionHandler:),
+                will_present as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:),
+                did_receive as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject),
+            );
+            builder.register()
+        };
+        let delegate: *mut AnyObject = msg_send![cls, new];
+        let center: *mut AnyObject =
+            msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+        if !center.is_null() && !delegate.is_null() {
+            let _: () = msg_send![center, setDelegate: delegate];
+            // Leak delegate intentionally for the app lifetime (UNUserNotificationCenter holds weak ref).
+            let _ = delegate;
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn request_macos_notification_auth(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     if !is_running_in_app_bundle() {
         return;
     }
+    install_macos_notification_delegate(proxy);
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send};
@@ -264,10 +363,25 @@ fn request_macos_notification_auth() {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn request_macos_notification_auth() {}
+fn request_macos_notification_auth(_proxy: tao::event_loop::EventLoopProxy<UserEvent>) {}
 
 #[cfg(target_os = "macos")]
-fn send_macos_notification(title: &str, body: &str, origin: &str) {
+fn activate_macos_app() {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if !app.is_null() {
+            let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn activate_macos_app() {}
+
+#[cfg(target_os = "macos")]
+fn send_macos_notification(tab_id: usize, notif_id: &str, title: &str, body: &str, origin: &str) {
     let t: String = title.trim().chars().take(120).collect();
     let b: String = body.trim().chars().take(240).collect();
     let sub = friendly_origin_label(origin);
@@ -302,7 +416,12 @@ fn send_macos_notification(title: &str, body: &str, origin: &str) {
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_millis())
                     .unwrap_or(0);
-                let id_str = format!("vb-{ts_ms}");
+                let safe_nid: String = notif_id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(16)
+                    .collect();
+                let id_str = format!("vb-{tab_id}-{safe_nid}-{ts_ms}");
                 let req: *mut AnyObject = msg_send![
                     class!(UNNotificationRequest),
                     requestWithIdentifier: make_ns(&id_str),
@@ -343,7 +462,7 @@ end run"#;
 }
 
 #[cfg(not(target_os = "macos"))]
-fn send_macos_notification(_title: &str, _body: &str, _origin: &str) {}
+fn send_macos_notification(_tab_id: usize, _notif_id: &str, _title: &str, _body: &str, _origin: &str) {}
 
 #[cfg(target_os = "macos")]
 fn install_macos_key_monitor(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
@@ -502,6 +621,10 @@ pub enum UserEvent {
         loading: bool,
         url: String,
     },
+    NotificationClicked {
+        tab_id: usize,
+        notif_id: String,
+    },
 }
 
 fn main() -> wry::Result<()> {
@@ -612,7 +735,7 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::Init) => {
                 setup_macos_edit_menu();
                 install_macos_key_monitor(proxy.clone());
-                request_macos_notification_auth();
+                request_macos_notification_auth(proxy.clone());
                 set_dock_icon(APP_ICON_PNG);
                 tab_manager.focus_current_pane();
                 let bg_proxy = proxy.clone();
@@ -693,6 +816,17 @@ fn main() -> wry::Result<()> {
                     url.chars().take(120).collect::<String>()
                 ));
                 tab_manager.set_tab_loading(&window, tab_id, loading, url);
+            }
+            Event::UserEvent(UserEvent::NotificationClicked { tab_id, notif_id }) => {
+                log_line(&format!("notification clicked tab={tab_id} id={notif_id}"));
+                activate_macos_app();
+                window.set_focus();
+                if tab_manager.switch_to_tab_id(&window, tab_id) {
+                    if persist_session {
+                        store.save_session(tab_manager.export_session());
+                    }
+                    tab_manager.dispatch_notification_click(tab_id, &notif_id);
+                }
             }
             Event::UserEvent(UserEvent::Voice(upd)) => match upd {
                 voice::VoiceUpdate::Status { status, level, secs } => {
@@ -1038,6 +1172,7 @@ fn main() -> wry::Result<()> {
                     | IpcMessage::RequestOtp
                     | IpcMessage::RequestOtpOverlay
                     | IpcMessage::RequestCmdSuggestions
+                    | IpcMessage::StatusUpdate { .. }
                     | IpcMessage::UpdateMeta { .. }
                     | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
@@ -1952,9 +2087,10 @@ fn main() -> wry::Result<()> {
                     title,
                     body,
                     origin,
+                    notif_id,
                 } => {
                     if store.data.config.notifications_enabled {
-                        send_macos_notification(&title, &body, &origin);
+                        send_macos_notification(tab_id, &notif_id, &title, &body, &origin);
                     }
                 }
                 IpcMessage::ToggleAdblock => {
@@ -1969,6 +2105,30 @@ fn main() -> wry::Result<()> {
                     };
                     tab_manager.toast_active(msg, false);
                     tab_manager.push_settings_if_open(&store, Some(msg), false);
+                }
+                IpcMessage::StatusUpdate {
+                    mode,
+                    mode_label,
+                    scroll,
+                    keys,
+                    find_count,
+                    toast,
+                    toast_err,
+                    toast_ms,
+                } => {
+                    tab_manager.update_statusbar_from_tab(
+                        tab_id,
+                        serde_json::json!({
+                            "mode": mode,
+                            "modeLabel": mode_label,
+                            "scroll": scroll,
+                            "keys": keys,
+                            "findCount": find_count,
+                            "toast": toast,
+                            "toastErr": toast_err,
+                            "toastMs": toast_ms,
+                        }),
+                    );
                 }
                 IpcMessage::AgentEvalResult { req_id, ok, value } => {
                     if let Some(reply) = pending_agent_evals.remove(&req_id) {

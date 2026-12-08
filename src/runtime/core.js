@@ -90,6 +90,20 @@
 
   // Bridge Web Notifications (Slack, Gmail, WhatsApp Web, etc.) to macOS Notification Center.
   try {
+    const activeNotifications = new Map();
+    let notifSeq = 0;
+
+    window.__VIM_NOTIF_CLICK__ = (token, notifId) => {
+      if (token !== IPC_TOKEN) return;
+      const n = activeNotifications.get(String(notifId || ""));
+      if (!n) return;
+      const ev = new Event("click");
+      if (typeof n.onclick === "function") {
+        try { n.onclick(ev); } catch (_) {}
+      }
+      try { n.dispatchEvent(ev); } catch (_) {}
+    };
+
     class VimNotification extends EventTarget {
       constructor(title, options = {}) {
         super();
@@ -101,11 +115,18 @@
         this.onclose = null;
         this.onerror = null;
         this.onshow = null;
+        const notifId = `n${++notifSeq}`;
+        activeNotifications.set(notifId, this);
+        if (activeNotifications.size > 40) {
+          const oldest = activeNotifications.keys().next().value;
+          activeNotifications.delete(oldest);
+        }
         ipcSend({
           type: "web_notification",
           title: this.title,
           body: this.body,
           origin: window.location.host || window.location.href,
+          notif_id: notifId,
         });
         setTimeout(() => {
           const ev = new Event("show");
@@ -254,24 +275,25 @@
           ? el.scrollHeight > window.innerHeight + 2
           : el.scrollWidth > window.innerWidth + 2;
       if (!hasOverflow) return false;
-      const prop = axis === "y" ? "scrollTop" : "scrollLeft";
-      const before = el[prop];
-      const delta = before > 0 ? -1 : 1;
-      scrollProbeActive = true;
-      el[prop] = before + delta;
-      const after = el[prop];
-      if (after !== before) {
-        el[prop] = before;
-        setTimeout(() => { scrollProbeActive = false; }, 0);
+      const prop = axis === "y" ? "overflowY" : "overflowX";
+      const htmlOv = document.documentElement
+        ? window.getComputedStyle(document.documentElement)[prop]
+        : "visible";
+      const bodyOv = document.body ? window.getComputedStyle(document.body)[prop] : "visible";
+      if (htmlOv === "hidden" || htmlOv === "clip") return false;
+      if (htmlOv === "visible" && (bodyOv === "hidden" || bodyOv === "clip")) return false;
+      // Avoid mutating scrollTop if CSS already clearly allows root scrolling (prevents
+      // synthetic `scroll` events from dismissing popups like WhatsApp's `+` and `⌄` menus).
+      if (htmlOv === "auto" || htmlOv === "scroll" || htmlOv === "overlay") return true;
+      if (htmlOv === "visible" && (bodyOv === "visible" || bodyOv === "auto" || bodyOv === "scroll")) {
         return true;
       }
-      setTimeout(() => { scrollProbeActive = false; }, 0);
       return false;
     }
     const style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden") return false;
     const ov = axis === "y" ? style.overflowY : style.overflowX;
-    if (ov === "hidden" || ov === "clip") return false;
+    if (ov !== "auto" && ov !== "scroll" && ov !== "overlay") return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return false;
     if (
@@ -282,21 +304,9 @@
     ) {
       return false;
     }
-    const hasOverflow =
-      axis === "y"
-        ? el.scrollHeight > el.clientHeight + 2
-        : el.scrollWidth > el.clientWidth + 2;
-    if (!hasOverflow) return false;
-    const prop = axis === "y" ? "scrollTop" : "scrollLeft";
-    const before = el[prop];
-    const delta = before > 0 ? -1 : 1;
-    el[prop] = before + delta;
-    const after = el[prop];
-    if (after !== before) {
-      el[prop] = before;
-      return true;
-    }
-    return false;
+    return axis === "y"
+      ? el.scrollHeight > el.clientHeight + 2
+      : el.scrollWidth > el.clientWidth + 2;
   }
 
   function isRootScrollable(axis) {
@@ -510,9 +520,9 @@
     }
 
     if (isRoot) {
-      window.scrollBy({ left: dx, top: dy, behavior: "auto" });
+      window.scrollBy({ left: dx, top: dy, behavior: "instant" });
     } else {
-      target.scrollBy({ left: dx, top: dy, behavior: "auto" });
+      target.scrollBy({ left: dx, top: dy, behavior: "instant" });
     }
     updateScrollIndicator();
   }
@@ -535,8 +545,8 @@
     }
 
     if (edge === "top") {
-      if (isRoot) window.scrollTo({ top: 0, behavior: "auto" });
-      else target.scrollTo({ top: 0, behavior: "auto" });
+      if (isRoot) window.scrollTo({ top: 0, behavior: "instant" });
+      else target.scrollTo({ top: 0, behavior: "instant" });
     } else {
       const maxY = isRoot
         ? Math.max(
@@ -544,8 +554,8 @@
             document.body ? document.body.scrollHeight : 0
           )
         : target.scrollHeight;
-      if (isRoot) window.scrollTo({ top: maxY, behavior: "auto" });
-      else target.scrollTo({ top: maxY, behavior: "auto" });
+      if (isRoot) window.scrollTo({ top: maxY, behavior: "instant" });
+      else target.scrollTo({ top: maxY, behavior: "instant" });
     }
     updateScrollIndicator();
   }
@@ -650,6 +660,9 @@
     hud.cmdPrefix.textContent = prefix;
     hud.cmdPrefix.dataset.mode = mode;
     hud.cmdInput.value = prefill;
+    if (hud.dockEl) {
+      hud.dockEl.style.display = "flex";
+    }
     hud.cmdWrap.style.display = "flex";
     hud.urlEl.style.display = "none";
     hud.cmdInput.focus();
@@ -659,6 +672,9 @@
   function closePromptBar() {
     if (!hud) return;
     hud.cmdWrap.style.display = "none";
+    if (hud.dockEl) {
+      hud.dockEl.style.display = "none";
+    }
     if (hud.cmdSuggest) {
       hud.cmdSuggest.style.display = "none";
       hud.cmdSuggest.replaceChildren();
@@ -712,12 +728,20 @@
 
   function showToast(msg, durationMs = 2200, isError = false) {
     if (!hud) mountHud();
-    hud.toastEl.textContent = msg;
-    hud.toastEl.dataset.error = isError ? "true" : "false";
-    hud.toastEl.style.display = "inline-block";
+    if (hud && hud.toastEl) {
+      hud.toastEl.textContent = msg;
+      hud.toastEl.dataset.error = isError ? "true" : "false";
+      hud.toastEl.style.display = "inline-block";
+    }
+    ipcSend({
+      type: "status_update",
+      toast: String(msg || ""),
+      toast_err: Boolean(isError),
+      toast_ms: durationMs,
+    });
     if (state.toastTimer) clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
-      if (hud) hud.toastEl.style.display = "none";
+      if (hud && hud.toastEl) hud.toastEl.style.display = "none";
     }, durationMs);
   }
 

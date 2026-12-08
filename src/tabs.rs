@@ -9,7 +9,7 @@ use wry::{
 
 use crate::{
     DASHBOARD_HTML, DOWNLOADS_HTML, INSPECTOR_HTML, INSPECTOR_JS, OTP_HTML, PASSWORDS_HTML,
-    RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML, SUBFRAME_JS, UserEvent,
+    RUNTIME_JS, SETTINGS_HTML, SIDEBAR_HTML, STATUSBAR_HTML, SUBFRAME_JS, UserEvent,
     downloads,
     ipc::{TabSummary, TabsSnapshot, generate_session_token, normalize_target, parse_ipc},
     metrics::{self, ProcessMetric, SystemMetrics, TabMetric},
@@ -25,6 +25,7 @@ const SIDEBAR_WIDTH_DEFAULT: f64 = 240.0;
 const SIDEBAR_WIDTH_MIN: f64 = 160.0;
 const SIDEBAR_WIDTH_MAX: f64 = 520.0;
 const FRAME_INSET_LOGICAL: f64 = 6.0;
+const STATUSBAR_HEIGHT_LOGICAL: f64 = 28.0;
 const WEBVIEW_CORNER_RADIUS: f64 = 10.0;
 const INSPECTOR_PCT_DEFAULT: f64 = 42.0;
 const INSPECTOR_PCT_MIN: f64 = 20.0;
@@ -225,6 +226,7 @@ pub struct TabManager {
     theme: String,
     adblock_enabled: bool,
     sidebar: WebView,
+    statusbar: WebView,
     sidebar_visible: bool,
     sidebar_focused: bool,
     sidebar_width: f64,
@@ -306,7 +308,16 @@ impl TabManager {
             .build_as_child(window)?;
         round_webview_corners(&inspector, WEBVIEW_CORNER_RADIUS);
 
-        Ok(Self {
+        let sb_bounds = Self::statusbar_rect_for(window, sidebar_visible, SIDEBAR_WIDTH_DEFAULT);
+        let statusbar = WebViewBuilder::new()
+            .with_html(STATUSBAR_HTML)
+            .with_bounds(sb_bounds)
+            .with_visible(true)
+            .build_as_child(window)?;
+        round_webview_corners(&statusbar, 8.0);
+        let _ = statusbar.zoom(ui_zoom);
+
+        let tm = Self {
             session_token,
             theme: if theme == "light" {
                 "light".to_string()
@@ -315,6 +326,7 @@ impl TabManager {
             },
             adblock_enabled,
             sidebar,
+            statusbar,
             sidebar_visible,
             sidebar_focused: false,
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
@@ -329,7 +341,9 @@ impl TabManager {
             closed_urls: Vec::new(),
             next_id: 1,
             started_at: Instant::now(),
-        })
+        };
+        tm.apply_theme_to_webview(&tm.statusbar);
+        Ok(tm)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -369,9 +383,35 @@ impl TabManager {
         (FRAME_INSET_LOGICAL * window.scale_factor()).round() as u32
     }
 
+    fn statusbar_phys_height(window: &Window) -> u32 {
+        (STATUSBAR_HEIGHT_LOGICAL * window.scale_factor()).round() as u32
+    }
+
+    fn statusbar_rect_for(window: &Window, sidebar_visible: bool, sidebar_width: f64) -> Rect {
+        let size = window.inner_size();
+        let inset = Self::frame_inset_phys(window);
+        let sb_h = Self::statusbar_phys_height(window);
+        let left = if sidebar_visible {
+            Self::sidebar_phys_width_for(window, sidebar_width).min(size.width)
+        } else {
+            inset
+        };
+        let w = size.width.saturating_sub(left + inset);
+        let y = size.height.saturating_sub(inset + sb_h);
+        Rect {
+            position: PhysicalPosition::new(left as i32, y as i32).into(),
+            size: PhysicalSize::new(w, sb_h).into(),
+        }
+    }
+
+    fn statusbar_rect(&self, window: &Window) -> Rect {
+        Self::statusbar_rect_for(window, self.sidebar_visible, self.sidebar_width)
+    }
+
     fn content_area(&self, window: &Window) -> (i32, i32, u32, u32) {
         let size = window.inner_size();
         let inset = Self::frame_inset_phys(window);
+        let sb_h = Self::statusbar_phys_height(window);
         let left = if self.sidebar_visible {
             Self::sidebar_phys_width_for(window, self.sidebar_width).min(size.width)
         } else {
@@ -379,7 +419,9 @@ impl TabManager {
         };
         let top = inset;
         let w = size.width.saturating_sub(left + inset);
-        let h = size.height.saturating_sub(inset * 2);
+        // Reserve STATUSBAR_HEIGHT_LOGICAL + small gap at the bottom for the native statusbar
+        // so 100vh/fixed-bottom web apps (Google Meet, WhatsApp, Slack) are NEVER clipped!
+        let h = size.height.saturating_sub(inset * 2 + sb_h + inset / 2);
         (left as i32, top as i32, w, h)
     }
 
@@ -752,6 +794,34 @@ impl TabManager {
         SavedSession {
             active: saved_active,
             tabs: saved_tabs,
+        }
+    }
+
+    pub fn switch_to_tab_id(&mut self, window: &Window, tab_id: usize) -> bool {
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
+            self.sidebar_focused = false;
+            self.inspector_focused = false;
+            self.switch_to(window, idx);
+            if let Some(wv) = self.active_webview() {
+                let _ = wv.focus();
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn dispatch_notification_click(&self, tab_id: usize, notif_id: &str) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if let (Ok(t_json), Ok(n_json)) = (
+            serde_json::to_string(&self.session_token),
+            serde_json::to_string(notif_id),
+        ) {
+            let script = format!(
+                "window.__VIM_NOTIF_CLICK__ && window.__VIM_NOTIF_CLICK__({t_json}, {n_json});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
         }
     }
 
@@ -1134,12 +1204,29 @@ impl TabManager {
         if self.sidebar_visible {
             let _ = self.sidebar.set_bounds(self.sidebar_rect(window));
         }
+        let _ = self.statusbar.set_bounds(self.statusbar_rect(window));
         if self.inspector_open {
             let _ = self.inspector.set_bounds(self.inspector_rect(window));
         }
         let page_bounds = self.page_rect(window);
         for tab in &self.tabs {
             let _ = tab.webview.set_bounds(page_bounds);
+        }
+    }
+
+    pub fn push_statusbar(&self, payload: serde_json::Value) {
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let script = format!(
+                "window.__STATUSBAR_UPDATE__ && window.__STATUSBAR_UPDATE__({json});"
+            );
+            let _ = self.statusbar.evaluate_script(&script);
+        }
+    }
+
+    pub fn update_statusbar_from_tab(&self, tab_id: usize, payload: serde_json::Value) {
+        let is_active = self.active_tab().map(|t| t.id == tab_id).unwrap_or(false);
+        if is_active {
+            self.push_statusbar(payload);
         }
     }
 
@@ -1206,6 +1293,7 @@ impl TabManager {
         };
         crate::style_macos_window_bg(window, self.theme == "light");
         self.apply_theme_to_webview(&self.sidebar);
+        self.apply_theme_to_webview(&self.statusbar);
         self.apply_theme_to_webview(&self.inspector);
         for tab in &self.tabs {
             self.apply_theme_to_webview(&tab.webview);
@@ -1485,6 +1573,7 @@ impl TabManager {
         }
         let z = self.ui_zoom;
         let _ = self.sidebar.zoom(z);
+        let _ = self.statusbar.zoom(z);
         let _ = self.inspector.zoom(z);
         for tab in &mut self.tabs {
             tab.zoom = z;
@@ -1496,6 +1585,11 @@ impl TabManager {
     }
 
     pub fn toast_active(&self, message: &str, is_error: bool) {
+        self.push_statusbar(serde_json::json!({
+            "toast": message,
+            "toastErr": is_error,
+            "toastMs": 2600,
+        }));
         if let Some(wv) = self.active_webview() {
             if let Ok(encoded) = serde_json::to_string(message) {
                 let script = format!(
@@ -1656,6 +1750,19 @@ impl TabManager {
             self.sidebar_focused
         );
         let _ = self.sidebar.evaluate_script(&sidebar_script);
+
+        if let Some(tab) = self.active_tab() {
+            let tab_count = if self.tabs.len() > 1 {
+                format!("[{}/{}]", self.active + 1, self.tabs.len())
+            } else {
+                String::new()
+            };
+            self.push_statusbar(serde_json::json!({
+                "tabCount": tab_count,
+                "url": tab.url,
+                "loading": tab.loading,
+            }));
+        }
 
         if let Some(wv) = self.active_webview() {
             let page_script = format!(
