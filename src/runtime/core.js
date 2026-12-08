@@ -269,6 +269,8 @@
     }
     const style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden") return false;
+    const ov = axis === "y" ? style.overflowY : style.overflowX;
+    if (ov === "hidden" || ov === "clip") return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) return false;
     if (

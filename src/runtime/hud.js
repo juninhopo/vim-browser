@@ -1738,10 +1738,31 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
+  function applyBottomHudClearance() {
+    // Prevent our 28px bottom HUD bar from overlapping fixed-height 100vh/100% app shells
+    // (WhatsApp Web, Slack, Discord, ChatGPT, Gemini) or bottom footers on normal pages.
+    const body = document.body;
+    const html = document.documentElement;
+    if (!body || !html) return;
+    const hStyle = window.getComputedStyle(html);
+    const bStyle = window.getComputedStyle(body);
+    const isAppShell =
+      hStyle.overflowY === "hidden" ||
+      bStyle.overflowY === "hidden" ||
+      (Math.abs(body.getBoundingClientRect().height - window.innerHeight) <= 2 &&
+        html.scrollHeight <= window.innerHeight + 4);
+    if (isAppShell) {
+      body.style.setProperty("padding-bottom", "28px", "important");
+      body.style.setProperty("box-sizing", "border-box", "important");
+    }
+  }
+
   function onReady() {
     try {
       injectSlimScrollbar();
       mountHud();
+      applyBottomHudClearance();
+      setTimeout(applyBottomHudClearance, 800);
     } catch (_) {}
     syncTitleAndUrl();
     ipcSend({ type: "ready" });
