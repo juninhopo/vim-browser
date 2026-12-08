@@ -197,6 +197,7 @@ pub enum IpcMessage {
         body: String,
         origin: String,
     },
+    ToggleAdblock,
     ImportChromeBookmarks,
     ImportChrome {
         #[serde(default)]

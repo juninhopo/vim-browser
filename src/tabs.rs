@@ -186,6 +186,7 @@ pub struct Tab {
 pub struct TabManager {
     session_token: String,
     theme: String,
+    adblock_enabled: bool,
     sidebar: WebView,
     sidebar_visible: bool,
     sidebar_focused: bool,
@@ -210,6 +211,7 @@ impl TabManager {
         sidebar_visible: bool,
         theme: &str,
         ui_zoom: f64,
+        adblock_enabled: bool,
     ) -> wry::Result<Self> {
         let ui_zoom = ui_zoom.clamp(0.7, 2.5);
         let session_token = generate_session_token();
@@ -274,6 +276,7 @@ impl TabManager {
             } else {
                 "dark".to_string()
             },
+            adblock_enabled,
             sidebar,
             sidebar_visible,
             sidebar_focused: false,
@@ -543,6 +546,7 @@ impl TabManager {
             .build_as_child(window)?;
         round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
         enable_webview_fullscreen(&webview);
+        crate::adblock::sync_webview_adblock(&webview, self.adblock_enabled);
 
         if activate {
             if let Some(prev) = self.tabs.get(self.active) {
@@ -1144,6 +1148,18 @@ impl TabManager {
         }
     }
 
+    pub fn set_adblock(&mut self, enabled: bool) {
+        if self.adblock_enabled == enabled {
+            return;
+        }
+        self.adblock_enabled = enabled;
+        for tab in &self.tabs {
+            if !tab.is_dashboard && !tab.is_settings && !tab.is_downloads && !tab.is_otp && !tab.is_passwords {
+                crate::adblock::sync_webview_adblock(&tab.webview, enabled);
+            }
+        }
+    }
+
     pub fn set_theme(&mut self, window: &Window, theme: &str) {
         self.theme = if theme == "light" {
             "light".to_string()
@@ -1376,6 +1392,50 @@ impl TabManager {
         {
             let _ = (window, page_x, page_y);
         }
+    }
+
+    pub fn go_back(&self) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::{AnyObject, Bool};
+            use wry::WebViewExtMacOS;
+
+            let wk = wv.webview();
+            unsafe {
+                let can: Bool = msg_send![&*wk, canGoBack];
+                if can.as_bool() {
+                    let _: *mut AnyObject = msg_send![&*wk, goBack];
+                    return;
+                }
+            }
+        }
+        let _ = wv.evaluate_script("window.history.back()");
+    }
+
+    pub fn go_forward(&self) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::{AnyObject, Bool};
+            use wry::WebViewExtMacOS;
+
+            let wk = wv.webview();
+            unsafe {
+                let can: Bool = msg_send![&*wk, canGoForward];
+                if can.as_bool() {
+                    let _: *mut AnyObject = msg_send![&*wk, goForward];
+                    return;
+                }
+            }
+        }
+        let _ = wv.evaluate_script("window.history.forward()");
     }
 
     pub fn zoom_all(&mut self, delta: f64) -> f64 {

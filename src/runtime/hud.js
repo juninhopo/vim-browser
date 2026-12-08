@@ -846,7 +846,8 @@
       ["Ctrl-b / :sb", "Toggle left tab sidebar"],
       ["< / > / =", "Resize sidebar or Inspector (shrink / grow / reset)"],
       ["gm / :stats", "Open System Monitor (RAM/CPU per tab)"],
-      ["g, / Cmd+, / :config", "Open Settings (search engine, homepage, Chrome import)"],
+      ["g, / Cmd+, / :config", "Open Settings (theme, ad blocker, notifications, Chrome import)"],
+      [":adblock", "Toggle native WebKit Ad & Tracker Blocker ON/OFF"],
       ["b / B / gh", "Bookmarks picker / bookmark page / history picker"],
       ["m<k> / '<k> / \"<k>", "Set quickmark / jump / jump in new tab"],
       [":import-chrome", "Import bookmarks from Google Chrome"],
@@ -1766,14 +1767,6 @@
     const body = document.body;
     const html = document.documentElement;
     if (!body || !html) return;
-    const hStyle = window.getComputedStyle(html);
-    const bStyle = window.getComputedStyle(body);
-    const isAppShell =
-      hStyle.overflowY === "hidden" ||
-      bStyle.overflowY === "hidden" ||
-      (Math.abs(body.getBoundingClientRect().height - window.innerHeight) <= 2 &&
-        html.scrollHeight <= window.innerHeight + 4);
-    if (!isAppShell) return;
 
     let adjustedChild = false;
     for (const child of body.children) {
@@ -1781,7 +1774,16 @@
       const cs = window.getComputedStyle(child);
       if (cs.display === "none") continue;
       const r = child.getBoundingClientRect();
-      if (r.top <= 4 && r.height >= window.innerHeight - 4 && r.width >= window.innerWidth * 0.8) {
+      const isFullViewportChild =
+        r.top <= 4 &&
+        r.height >= window.innerHeight - 4 &&
+        r.width >= window.innerWidth * 0.8 &&
+        (cs.position === "absolute" ||
+          cs.position === "fixed" ||
+          cs.overflowY === "hidden" ||
+          window.getComputedStyle(html).overflowY === "hidden" ||
+          window.getComputedStyle(body).overflowY === "hidden");
+      if (isFullViewportChild) {
         if (cs.position === "absolute" || cs.position === "fixed") {
           child.style.setProperty("bottom", "28px", "important");
         }
@@ -1791,8 +1793,17 @@
       }
     }
     if (!adjustedChild) {
-      body.style.setProperty("padding-bottom", "28px", "important");
-      body.style.setProperty("box-sizing", "border-box", "important");
+      const hStyle = window.getComputedStyle(html);
+      const bStyle = window.getComputedStyle(body);
+      const isAppShell =
+        hStyle.overflowY === "hidden" ||
+        bStyle.overflowY === "hidden" ||
+        (Math.abs(body.getBoundingClientRect().height - window.innerHeight) <= 2 &&
+          html.scrollHeight <= window.innerHeight + 4);
+      if (isAppShell) {
+        body.style.setProperty("padding-bottom", "28px", "important");
+        body.style.setProperty("box-sizing", "border-box", "important");
+      }
     }
   }
 
@@ -1802,6 +1813,8 @@
       mountHud();
       applyBottomHudClearance();
       setTimeout(applyBottomHudClearance, 800);
+      setTimeout(applyBottomHudClearance, 2500);
+      window.addEventListener("resize", applyBottomHudClearance);
     } catch (_) {}
     syncTitleAndUrl();
     ipcSend({ type: "ready" });

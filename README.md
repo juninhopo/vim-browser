@@ -198,7 +198,8 @@ cargo run -- https://news.ycombinator.com
   - [x] Built-in Passwords Vault (`g3` / `:pass` + `gl` / `Ctrl+3` quick-fill — macOS Keychain, password generator, Chrome/1Password CSV import, confirm delete + `u` undo)
   - [x] Native 1Password autofill integration (`g1` / `Ctrl+1` / `:1p` via `op` CLI + Touch ID — domain-matched login picker, auto-fills username + password + copies TOTP)
   - [ ] 1Password create & update logins directly from `vim-browser` (`op item create` / `op item edit`)
-  - [ ] Built-in ad & tracker blocker, userscripts (`~/.config/vim-browser/scripts/*.js`), and WebExtension compatibility layer
+  - [x] Native WebKit Ad & Tracker Blocker (`WKContentRuleList` — blocks ad networks, trackers & cosmetic ad slots natively with zero JS overhead; toggleable live in `Settings → Security & Vaults` or `:adblock`)
+  - [ ] Userscripts (`~/.config/vim-browser/scripts/*.js`) and WebExtension compatibility layer
 - [ ] **Phase 8** — Opt-in AI Agent / MCP Browser Bridge & Native Voice Dictation
   - [x] Local opt-in Unix socket bridge (`--agent` CLI flag or `Settings → Security & Vaults → AI Agent Bridge`, off by default, `0600` socket + Bearer token in `~/.config/vim-browser/agent.sock` & `agent.token`) allowing AI assistants (Claude Code, Codex, OpenCode, OpenClaw) to drive your live `vim-browser` session (`/status`, `/navigate`, `/new_tab`, `/switch_tab`, `/close_tab`, `/key`, `/eval`, `/text`, `/screenshot` via `CGWindowID` without stealing focus; OTP/Passwords/Settings tabs always blocked)
   - [x] Native offline Speech-to-Text voice dictation (`Ctrl+Space` / `:voice` — Parakeet TDT v3 local PT-BR & EN model, floating audio-level pill, inserts directly into any `<input>`, `<textarea>`, or `contenteditable` like Slack/Gmail/Notion, or copies to clipboard)

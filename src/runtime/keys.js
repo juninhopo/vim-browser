@@ -131,6 +131,10 @@
           ipcSend({ type: "open_downloads" });
         }
         break;
+      case "adblock":
+      case "ads":
+        ipcSend({ type: "toggle_adblock" });
+        break;
       case "voice":
       case "dictate": {
         const active = getDeepActiveElement();

@@ -1,3 +1,4 @@
+mod adblock;
 mod agent;
 mod downloads;
 mod files;
@@ -565,6 +566,7 @@ fn main() -> wry::Result<()> {
         store.data.config.sidebar_visible,
         &store.data.config.theme,
         store.data.config.ui_zoom,
+        store.data.config.adblock_enabled,
     )?;
     let persist_session = cli_arg.is_none() && !agent_cli;
     let restored = if persist_session && store.data.config.restore_session {
@@ -1955,6 +1957,19 @@ fn main() -> wry::Result<()> {
                         send_macos_notification(&title, &body, &origin);
                     }
                 }
+                IpcMessage::ToggleAdblock => {
+                    let next = !store.data.config.adblock_enabled;
+                    store.data.config.adblock_enabled = next;
+                    store.save();
+                    tab_manager.set_adblock(next);
+                    let msg = if next {
+                        "Ad & Tracker Blocker: ON (reload tab to clear existing ads)"
+                    } else {
+                        "Ad & Tracker Blocker: OFF"
+                    };
+                    tab_manager.toast_active(msg, false);
+                    tab_manager.push_settings_if_open(&store, Some(msg), false);
+                }
                 IpcMessage::AgentEvalResult { req_id, ok, value } => {
                     if let Some(reply) = pending_agent_evals.remove(&req_id) {
                         let resp = if ok {
@@ -2022,8 +2037,10 @@ fn main() -> wry::Result<()> {
                 IpcMessage::UpdateConfig { config } => {
                     let theme = config.theme.clone();
                     let want_agent = agent_cli || config.agent_bridge;
+                    let adblock_on = config.adblock_enabled;
                     store.update_config(config);
                     tab_manager.set_theme(&window, &theme);
+                    tab_manager.set_adblock(adblock_on);
                     let notice = if want_agent && agent_server.is_none() {
                         match agent::AgentServer::start(proxy.clone()) {
                             Ok(srv) => {
@@ -2084,14 +2101,10 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 IpcMessage::GoBack => {
-                    if let Some(wv) = tab_manager.active_webview() {
-                        let _ = wv.evaluate_script("window.history.back()");
-                    }
+                    tab_manager.go_back();
                 }
                 IpcMessage::GoForward => {
-                    if let Some(wv) = tab_manager.active_webview() {
-                        let _ = wv.evaluate_script("window.history.forward()");
-                    }
+                    tab_manager.go_forward();
                 }
                 IpcMessage::Quit => {
                     log_line("quit requested");

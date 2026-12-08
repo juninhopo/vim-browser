@@ -511,6 +511,16 @@
         </div>
       </div>
 
+      <div class="row" data-item="adblock_enabled">
+        <div class="row-info">
+          <div class="row-label">Ad &amp; Tracker Blocker (Native WebKit)</div>
+          <div class="row-desc">Block ad networks, trackers &amp; promoted ad slots natively in WKWebView with zero JS overhead (:adblock)</div>
+        </div>
+        <div class="control">
+          <span class="pill on" id="adblockPill">ON</span>
+        </div>
+      </div>
+
       <div class="row" data-item="agent_bridge">
         <div class="row-info">
           <div class="row-label">AI Agent Bridge (Opt-in Local Control)</div>
@@ -645,6 +655,7 @@
       const autofocusPill = document.getElementById("autofocusPill");
       const sessionPill = document.getElementById("sessionPill");
       const notifPill = document.getElementById("notifPill");
+      const adblockPill = document.getElementById("adblockPill");
       const agentPill = document.getElementById("agentPill");
       const versionLabel = document.getElementById("versionLabel");
       const updateDesc = document.getElementById("updateDesc");
@@ -677,6 +688,7 @@
           block_autofocus: true,
           restore_session: true,
           notifications_enabled: true,
+          adblock_enabled: true,
           agent_bridge: false,
         },
       };
@@ -742,6 +754,9 @@
 
         notifPill.textContent = state.config.notifications_enabled ? "ON" : "OFF";
         notifPill.className = state.config.notifications_enabled ? "pill on" : "pill off";
+
+        adblockPill.textContent = state.config.adblock_enabled ? "ON" : "OFF";
+        adblockPill.className = state.config.adblock_enabled ? "pill on" : "pill off";
 
         agentPill.textContent = state.config.agent_bridge ? "ON" : "OFF";
         agentPill.className = state.config.agent_bridge ? "pill on" : "pill off";
@@ -930,6 +945,12 @@
         }
         if (item === "notifications_enabled") {
           state.config.notifications_enabled = !state.config.notifications_enabled;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "adblock_enabled") {
+          state.config.adblock_enabled = !state.config.adblock_enabled;
           render();
           saveConfig();
           return;
