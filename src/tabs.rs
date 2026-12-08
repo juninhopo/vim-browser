@@ -91,6 +91,43 @@ fn enable_webview_fullscreen(webview: &WebView) {
 fn enable_webview_fullscreen(_webview: &WebView) {}
 
 #[cfg(target_os = "macos")]
+fn teardown_webview(webview: &WebView) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, sel};
+    use wry::WebViewExtMacOS;
+
+    let _ = webview.evaluate_script(
+        "try { document.querySelectorAll('video,audio').forEach(m => { m.pause(); m.muted = true; m.removeAttribute('src'); m.load && m.load(); }); } catch(_) {}",
+    );
+
+    let wk = webview.webview();
+    unsafe {
+        let _: () = msg_send![&*wk, stopLoading];
+        let pause_sel = sel!(pauseAllMediaPlaybackWithCompletionHandler:);
+        let can_pause: bool = msg_send![&*wk, respondsToSelector: pause_sel];
+        if can_pause {
+            let _: () = msg_send![&*wk, pauseAllMediaPlaybackWithCompletionHandler: std::ptr::null::<AnyObject>()];
+        }
+        let empty = std::ffi::CString::new("").unwrap_or_default();
+        let ns_empty: *mut AnyObject =
+            msg_send![class!(NSString), stringWithUTF8String: empty.as_ptr()];
+        let _: *mut AnyObject = msg_send![
+            &*wk,
+            loadHTMLString: ns_empty,
+            baseURL: std::ptr::null::<AnyObject>()
+        ];
+        let _: () = msg_send![&*wk, removeFromSuperview];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn teardown_webview(webview: &WebView) {
+    let _ = webview.evaluate_script(
+        "try { document.querySelectorAll('video,audio').forEach(m => { m.pause(); m.muted = true; }); } catch(_) {}",
+    );
+}
+
+#[cfg(target_os = "macos")]
 fn round_webview_corners(webview: &WebView, radius: f64) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
@@ -839,6 +876,7 @@ impl TabManager {
         let was_active = index == self.active;
         let removed = self.tabs.remove(index);
         let _ = removed.webview.set_visible(false);
+        teardown_webview(&removed.webview);
         if !removed.is_dashboard
             && !removed.is_settings
             && !removed.is_downloads
