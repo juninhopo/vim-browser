@@ -95,28 +95,17 @@
       }
     }
 
-    // Also include non-semantic clickable buttons (e.g. <div style="cursor:pointer">)
-    // inside Shadow DOMs and dialogs (cookie banners like AdOpt / OneTrust / chat modals).
-    const modalCandidates = queryAllDeep(
-      'dialog div, dialog span, [role="dialog"] div, [role="dialog"] span'
-    );
-    for (const el of modalCandidates) {
-      if (el.children.length === 0 && (el.textContent || "").trim().length > 0) {
-        if (window.getComputedStyle(el).cursor === "pointer") {
-          nodes.push(el);
-        }
-      }
-    }
-    for (const host of document.querySelectorAll("*")) {
-      if (hud && host === hud.host) continue;
-      const sr = host.shadowRoot || trackedShadowRoots.get(host);
-      if (!sr) continue;
-      for (const el of sr.querySelectorAll("div, span")) {
-        if (el.children.length <= 1 && (el.textContent || "").trim().length > 0) {
-          if (window.getComputedStyle(el).cursor === "pointer") {
-            nodes.push(el);
-          }
-        }
+    // Also include non-semantic clickable controls (e.g. <div/span style="cursor:pointer">)
+    // such as custom dropdown menus (Apple Developer account popover, cookie banners, modals).
+    const pointerLeaves = queryAllDeep("div, span");
+    for (const el of pointerLeaves) {
+      if (hud && (el === hud.host || hud.host.contains(el))) continue;
+      if (el.children.length > 2) continue;
+      const txt = (el.textContent || "").trim();
+      if (txt.length === 0 || txt.length > 90) continue;
+      if (el.getAttribute && el.getAttribute("aria-disabled") === "true") continue;
+      if (window.getComputedStyle(el).cursor === "pointer") {
+        nodes.push(el);
       }
     }
 
@@ -666,7 +655,7 @@
 
   function collectCrossOriginIframeHints(callback) {
     const iframes = [];
-    for (const f of document.querySelectorAll("iframe")) {
+    for (const f of queryAllDeep("iframe")) {
       const r = f.getBoundingClientRect();
       if (r.width < 20 || r.height < 20) continue;
       if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) {
@@ -746,15 +735,15 @@
     if (remaining <= 0) {
       finish();
     } else {
-      setTimeout(finish, 45);
+      setTimeout(finish, 80);
     }
   }
 
   function collectTextTargets() {
     const selector =
-      "p, h1, h2, h3, h4, h5, h6, pre, code, li, blockquote, td, th, dt, dd, label, a, span, div";
+      "p, h1, h2, h3, h4, h5, h6, pre, code, strong, b, li, blockquote, td, th, dt, dd, label, a, span, div";
     const blockTags = new Set([
-      "P", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "BLOCKQUOTE", "LI", "TD", "TH", "DT", "DD",
+      "P", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "BLOCKQUOTE", "LI", "TD", "TH", "DT", "DD", "STRONG", "B",
     ]);
     const raw = queryAllDeep(selector);
     const out = [];
