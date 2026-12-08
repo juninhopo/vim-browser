@@ -225,6 +225,7 @@ pub struct TabManager {
     session_token: String,
     theme: String,
     adblock_enabled: bool,
+    embed_mode: bool,
     sidebar: WebView,
     statusbar: WebView,
     sidebar_visible: bool,
@@ -251,6 +252,7 @@ impl TabManager {
         theme: &str,
         ui_zoom: f64,
         adblock_enabled: bool,
+        embed_mode: bool,
     ) -> wry::Result<Self> {
         let ui_zoom = ui_zoom.clamp(0.7, 2.5);
         let session_token = generate_session_token();
@@ -312,7 +314,7 @@ impl TabManager {
         let statusbar = WebViewBuilder::new()
             .with_html(STATUSBAR_HTML)
             .with_bounds(sb_bounds)
-            .with_visible(true)
+            .with_visible(!embed_mode)
             .build_as_child(window)?;
         round_webview_corners(&statusbar, 8.0);
         let _ = statusbar.zoom(ui_zoom);
@@ -325,6 +327,7 @@ impl TabManager {
                 "dark".to_string()
             },
             adblock_enabled,
+            embed_mode,
             sidebar,
             statusbar,
             sidebar_visible,
@@ -410,6 +413,9 @@ impl TabManager {
 
     fn content_area(&self, window: &Window) -> (i32, i32, u32, u32) {
         let size = window.inner_size();
+        if self.embed_mode {
+            return (0, 0, size.width, size.height);
+        }
         let inset = Self::frame_inset_phys(window);
         let sb_h = Self::statusbar_phys_height(window);
         let left = if self.sidebar_visible {
@@ -1330,6 +1336,11 @@ impl TabManager {
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
             let _ = tab.webview.zoom(self.ui_zoom);
             self.apply_theme_to_webview(&tab.webview);
+            if self.embed_mode {
+                let _ = tab.webview.evaluate_script(
+                    "window.__VIM_SHOW_INLINE_DOCK__ && window.__VIM_SHOW_INLINE_DOCK__();",
+                );
+            }
         }
 
         let mut should_open_cmd = false;
@@ -1359,6 +1370,18 @@ impl TabManager {
                     );
                 }
             }
+        }
+    }
+
+    pub fn embed_click(&self, page_x: f64, page_y: f64) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(t_json) = serde_json::to_string(&self.session_token) {
+            let script = format!(
+                "window.__VIM_EMBED_CLICK__ && window.__VIM_EMBED_CLICK__({t_json}, {page_x}, {page_y});"
+            );
+            let _ = wv.evaluate_script(&script);
         }
     }
 
