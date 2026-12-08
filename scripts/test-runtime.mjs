@@ -297,6 +297,35 @@ async function run() {
       `new Notification() bridged to IPC cleanly: ${JSON.stringify(notifMsg.ipc)}`
     );
 
+    console.log("7. Testing Help modal '?' + '/' search under hostile Gmail-style keypress capture:");
+    await evalJs(`
+      window.__GMAIL_STOLE__ = 0;
+      document.addEventListener("keypress", (e) => {
+        if (e.key !== "w") {
+          window.__GMAIL_STOLE__++;
+          e.preventDefault();
+        }
+      }, true);
+    `);
+    await press("?");
+    await press("/");
+    const gmailBlocked = await evalJs(`(() => {
+      const kp = new KeyboardEvent("keypress", { key: "a", bubbles: true, cancelable: true });
+      const target = document.activeElement || window;
+      target.dispatchEvent(kp);
+      return {
+        stoleCount: window.__GMAIL_STOLE__,
+        prevented: kp.defaultPrevented,
+        activeIsHud: document.activeElement && document.activeElement.tagName === "VIM-BROWSER-HUD",
+      };
+    })()`);
+    assert(gmailBlocked.activeIsHud, "Help search input inside HUD is focused");
+    assert(
+      gmailBlocked.stoleCount === 0 && !gmailBlocked.prevented,
+      `Hostile Gmail keypress listener was 100% blocked (stole=${gmailBlocked.stoleCount}, prevented=${gmailBlocked.prevented})`
+    );
+    await press("Escape");
+
     console.log("\nALL HEADLESS E2E RUNTIME TESTS PASSED!");
     ws.close();
   } finally {

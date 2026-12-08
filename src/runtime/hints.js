@@ -573,11 +573,21 @@
   function wakeVideoPlayerControls() {
     restoreWokenVideoControls();
     const videos = queryAllDeep("video");
+    let wokeBigVideo = false;
     for (const v of videos) {
       const rect = v.getBoundingClientRect();
       if (rect.width < 100 || rect.height < 80) continue;
+      if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= window.innerHeight || rect.left >= window.innerWidth) {
+        continue;
+      }
       const cx = Math.round(rect.left + rect.width * 0.5);
       const cy = Math.round(rect.bottom - 24);
+      if (rect.width >= 300 && rect.height >= 200) {
+        wokeBigVideo = true;
+        // Send a real native macOS mouseMoved event (isTrusted === true) so React players
+        // like Netflix mount their auto-hidden controls bar before we collect hint targets.
+        ipcSend({ type: "native_hover", x: cx, y: cy });
+      }
       const targets = new Set([v]);
       const rootsToScan = new Set();
 
@@ -649,6 +659,7 @@
         } catch (_) {}
       }
     }
+    return wokeBigVideo;
   }
 
   let crossIframeHintSeq = 0;
@@ -865,23 +876,30 @@
       cancelHints(false);
 
       if (action === "click" || action === "hover") {
-        if (action === "click") wakeVideoPlayerControls();
-        const baseTargets = collectClickableTargets();
-        collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
-          // Filter out page elements sitting behind an active cross-origin iframe overlay
-          // (e.g. Gmail's "Escolha o Chrome" or Account Switcher popup).
-          const visibleBase =
-            coveredRects.length === 0
-              ? baseTargets
-              : baseTargets.filter((t) => {
-                  const cx = t.rect.left + t.rect.width * 0.5;
-                  const cy = t.rect.top + t.rect.height * 0.5;
-                  return !coveredRects.some(
-                    (cr) => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom
-                  );
-                });
-          renderHintTargets(action, [...iframeTargets, ...visibleBase]);
-        });
+        const wokeBigVideo = action === "click" ? wakeVideoPlayerControls() : false;
+        const runClickHints = () => {
+          const baseTargets = collectClickableTargets();
+          collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
+            // Filter out page elements sitting behind an active cross-origin iframe overlay
+            // (e.g. Gmail's "Escolha o Chrome" or Account Switcher popup).
+            const visibleBase =
+              coveredRects.length === 0
+                ? baseTargets
+                : baseTargets.filter((t) => {
+                    const cx = t.rect.left + t.rect.width * 0.5;
+                    const cy = t.rect.top + t.rect.height * 0.5;
+                    return !coveredRects.some(
+                      (cr) => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom
+                    );
+                  });
+            renderHintTargets(action, [...iframeTargets, ...visibleBase]);
+          });
+        };
+        if (wokeBigVideo) {
+          setTimeout(runClickHints, 130);
+        } else {
+          runClickHints();
+        }
         return;
       }
 

@@ -293,6 +293,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         if (hud && hud.helpSearch) {
+          state.allowInsert = true;
           hud.helpSearch.focus();
           hud.helpSearch.select();
         }
@@ -901,7 +902,27 @@
     }
 
     if (state.helpOpen && hud && document.activeElement === hud.host) {
-      // Allow typing directly inside the Help modal's `/` search input.
+      // Stop propagation at window capture phase (WITHOUT preventDefault for normal typing)
+      // so Gmail/GitHub/Slack document-level capture shortcuts can never steal keys from helpSearch.
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
+        e.preventDefault();
+        if (hud.helpSearch && hud.helpSearch.value) {
+          hud.helpSearch.value = "";
+          filterHelpRows("");
+          hud.helpSearch.blur();
+        } else {
+          if (hud.helpSearch) hud.helpSearch.blur();
+          toggleHelp(false);
+        }
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (hud.helpSearch) hud.helpSearch.blur();
+        return;
+      }
       return;
     }
 

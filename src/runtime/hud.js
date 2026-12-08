@@ -1111,6 +1111,7 @@
       filterHelpRows(helpSearch.value);
     });
     helpSearch.addEventListener("keydown", (e) => {
+      e.stopPropagation();
       e.stopImmediatePropagation();
       if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
         e.preventDefault();
@@ -1586,6 +1587,25 @@
 
   window.addEventListener("keydown", handleKeyDown, true);
   window.addEventListener(
+    "keypress",
+    (e) => {
+      // Sites like Gmail bind shortcuts on `keypress` in capture phase on `document`.
+      // Stop propagation at `window` capture so Gmail can neither open its own `?` modal
+      // nor eat letters typed into our Shadow DOM HUD inputs (helpSearch, cmdInput, pickerInput).
+      if (hud && document.activeElement === hud.host) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (state.mode !== MODES.INSERT && state.mode !== MODES.PASSTHROUGH) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+  window.addEventListener(
     "scroll",
     () => {
       if (scrollProbeActive) return;
@@ -1636,7 +1656,8 @@
         state.mode === MODES.HINTS ||
         state.mode === MODES.VISUAL ||
         state.mode === MODES.INSPECT ||
-        state.mode === MODES.PICKER
+        state.mode === MODES.PICKER ||
+        state.helpOpen
       ) {
         return;
       }
@@ -1673,7 +1694,8 @@
         state.mode === MODES.HINTS ||
         state.mode === MODES.VISUAL ||
         state.mode === MODES.INSPECT ||
-        state.mode === MODES.PICKER
+        state.mode === MODES.PICKER ||
+        state.helpOpen
       ) {
         return;
       }
@@ -1740,7 +1762,7 @@
 
   function applyBottomHudClearance() {
     // Prevent our 28px bottom HUD bar from overlapping fixed-height 100vh/100% app shells
-    // (WhatsApp Web, Slack, Discord, ChatGPT, Gemini) or bottom footers on normal pages.
+    // (WhatsApp Web #app, Slack, Discord, ChatGPT, Gemini).
     const body = document.body;
     const html = document.documentElement;
     if (!body || !html) return;
@@ -1751,7 +1773,24 @@
       bStyle.overflowY === "hidden" ||
       (Math.abs(body.getBoundingClientRect().height - window.innerHeight) <= 2 &&
         html.scrollHeight <= window.innerHeight + 4);
-    if (isAppShell) {
+    if (!isAppShell) return;
+
+    let adjustedChild = false;
+    for (const child of body.children) {
+      if (hud && child === hud.host) continue;
+      const cs = window.getComputedStyle(child);
+      if (cs.display === "none") continue;
+      const r = child.getBoundingClientRect();
+      if (r.top <= 4 && r.height >= window.innerHeight - 4 && r.width >= window.innerWidth * 0.8) {
+        if (cs.position === "absolute" || cs.position === "fixed") {
+          child.style.setProperty("bottom", "28px", "important");
+        }
+        child.style.setProperty("height", "calc(100vh - 28px)", "important");
+        child.style.setProperty("max-height", "calc(100vh - 28px)", "important");
+        adjustedChild = true;
+      }
+    }
+    if (!adjustedChild) {
       body.style.setProperty("padding-bottom", "28px", "important");
       body.style.setProperty("box-sizing", "border-box", "important");
     }
