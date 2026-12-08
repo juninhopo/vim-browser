@@ -16,6 +16,10 @@
   <img src="https://img.shields.io/badge/Mode-100%25%20Keyboard-10b981?style=flat-square" alt="Keyboard-first" />
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-main.png" alt="vim-browser showing vertical Vim tab sidebar, prefix-free f hints, and Obsidian HUD" width="100%" />
+</p>
+
 ---
 
 ## Why vim-browser?
