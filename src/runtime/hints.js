@@ -52,6 +52,11 @@
       'input:not([type="hidden"]):not([disabled])',
       "textarea:not([disabled])",
       "select:not([disabled])",
+      '[contenteditable="true"]',
+      '[contenteditable=""]',
+      '[role="textbox"]',
+      '[role="searchbox"]',
+      '[role="combobox"]',
       "summary",
       "label[for]",
       '[role="button"]',
@@ -61,6 +66,8 @@
       '[role="menuitemcheckbox"]',
       '[role="menuitemradio"]',
       '[role="option"]',
+      '[role="treeitem"]',
+      '[role="listitem"][tabindex]',
       '[role="checkbox"]',
       '[role="radio"]',
       '[role="switch"]',
@@ -76,7 +83,9 @@
 
     // Also include React/Next.js clickable table rows, list items, and cards that use
     // synthetic onClick + `cursor: pointer` without semantic <a/button/role/tabindex>.
-    const pointerRows = queryAllDeep('tbody tr, [role="row"], [data-slot="table-row"], li, article');
+    const pointerRows = queryAllDeep(
+      'tbody tr, [role="row"], [role="listitem"], [data-slot="table-row"], li, article'
+    );
     for (const el of pointerRows) {
       if (hud && (el === hud.host || hud.host.contains(el))) continue;
       if (el.getAttribute && el.getAttribute("aria-disabled") === "true") continue;

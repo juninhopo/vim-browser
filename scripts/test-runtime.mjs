@@ -251,6 +251,37 @@ async function run() {
     const reqSug = await evalJs(`window.__IPC_LOG__.some(m => m.type === "request_cmd_suggestions")`);
     assert(reqSug, "'o' requested command-bar autosuggestions via IPC");
 
+    await press("Escape");
+    await press("Escape");
+    await evalJs(`document.activeElement && document.activeElement.blur && document.activeElement.blur(); window.__IPC_LOG__.length = 0;`);
+    await press("y");
+    await press("y");
+    const yanked = await evalJs(`window.__IPC_LOG__.find(m => m.type === "copy_text")`);
+    assert(yanked && typeof yanked.text === "string" && yanked.text.length > 0, `'yy' copied page URL: ${yanked?.text}`);
+
+    console.log("5. Testing 'f' hints on Slack treeitem/listitem + Gemini contenteditable:");
+    await evalJs(`
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;top:10px;right:10px;width:240px;z-index:9999;background:#fff;";
+      box.innerHTML = \`
+        <div id="slackChan" role="treeitem" tabindex="-1" style="padding:8px;"># general</div>
+        <div id="slackNotif" role="listitem" tabindex="-1" style="padding:8px;">New PR opened</div>
+        <div id="geminiBox" contenteditable="true" role="textbox" style="padding:8px;min-height:30px;"></div>
+      \`;
+      document.body.appendChild(box);
+      window.__IPC_LOG__.length = 0;
+    `);
+    await press("f");
+    const fState = await evalJs(`(() => {
+      // Pressing 'f' should enter HINTS mode and NOT scroll when 'j' is pressed.
+      const before = document.getElementById("dash").scrollTop;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true }));
+      const after = document.getElementById("dash").scrollTop;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return { stayedInHints: before === after };
+    })()`);
+    assert(fState.stayedInHints, "'f' entered HINTS mode cleanly with treeitem/listitem/contenteditable targets");
+
     console.log("\nALL HEADLESS E2E RUNTIME TESTS PASSED!");
     ws.close();
   } finally {

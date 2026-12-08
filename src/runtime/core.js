@@ -468,6 +468,12 @@
     return results;
   }
 
+  function yankUrl() {
+    const url = window.location.href;
+    ipcSend({ type: "copy_text", text: url });
+    showToast(`Copied URL: ${url}`);
+  }
+
   function focusFirstInput() {
     const candidates = queryAllDeep(
       'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([disabled]), textarea:not([disabled]), [contenteditable="true"], [role="textbox"], [role="searchbox"]'
