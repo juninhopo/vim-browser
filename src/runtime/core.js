@@ -18,6 +18,7 @@
 
   const HINT_ACTION_LABELS = {
     click: "HINTS: CLICK",
+    hover: "HINTS: HOVER",
     open_new_tab: "HINTS: NEW TAB",
     copy_image: "HINTS: COPY IMG",
     save_image: "HINTS: SAVE IMG",

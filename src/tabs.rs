@@ -1307,6 +1307,77 @@ impl TabManager {
         }
     }
 
+    pub fn native_hover(&self, window: &Window, page_x: f64, page_y: f64) {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::encode::{Encode, Encoding, RefEncode};
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use tao::platform::macos::WindowExtMacOS;
+
+            #[repr(C)]
+            #[derive(Clone, Copy)]
+            struct NSPoint {
+                x: f64,
+                y: f64,
+            }
+            unsafe impl Encode for NSPoint {
+                const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+            }
+            unsafe impl RefEncode for NSPoint {
+                const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+            }
+
+            let scale = window.scale_factor();
+            let win_h = window.inner_size().height as f64 / scale;
+            let page_left = if self.sidebar_visible {
+                self.sidebar_width
+            } else {
+                FRAME_INSET_LOGICAL
+            };
+            let page_top = FRAME_INSET_LOGICAL;
+            let z = self
+                .tabs
+                .get(self.active)
+                .map(|t| t.zoom)
+                .unwrap_or(self.ui_zoom);
+
+            let loc = NSPoint {
+                x: page_left + page_x * z,
+                y: win_h - (page_top + page_y * z),
+            };
+
+            unsafe {
+                let ns_win = window.ns_window() as *mut AnyObject;
+                if ns_win.is_null() {
+                    return;
+                }
+                let win_num: isize = msg_send![ns_win, windowNumber];
+                let null_ctx: *mut AnyObject = std::ptr::null_mut();
+                // NSEventTypeMouseMoved = 5
+                let mv: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    mouseEventWithType: 5usize,
+                    location: loc,
+                    modifierFlags: 0usize,
+                    timestamp: 0.0f64,
+                    windowNumber: win_num,
+                    context: null_ctx,
+                    eventNumber: 0isize,
+                    clickCount: 0isize,
+                    pressure: 0.0f32
+                ];
+                if !mv.is_null() {
+                    let _: () = msg_send![ns_win, sendEvent: mv];
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (window, page_x, page_y);
+        }
+    }
+
     pub fn zoom_all(&mut self, delta: f64) -> f64 {
         if delta == 0.0 {
             self.ui_zoom = 1.0;

@@ -401,6 +401,8 @@
         ipcSend({ type: "toggle_pin_tab", index: null });
       } else if (seq === "gs") {
         startHints("scroll_pick");
+      } else if (seq === "gf") {
+        startHints("hover");
       } else if (seq === "gt") {
         if (explicitCount && explicitCount >= 1) {
           ipcSend({ type: "switch_tab", index: explicitCount - 1 });

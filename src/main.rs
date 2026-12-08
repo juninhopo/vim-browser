@@ -1845,6 +1845,9 @@ fn main() -> wry::Result<()> {
                 IpcMessage::NativeClick { x, y } => {
                     tab_manager.native_click(&window, x, y);
                 }
+                IpcMessage::NativeHover { x, y } => {
+                    tab_manager.native_hover(&window, x, y);
+                }
                 IpcMessage::OpenInspector { tab, focus } => {
                     tab_manager.open_inspector(&window, tab, focus);
                 }

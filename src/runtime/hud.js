@@ -832,7 +832,7 @@
     };
 
     const helpRows = [
-      ["f / F", "Hint click / open link in new tab"],
+      ["f / F / gf", "Hint click / open link in new tab / hover element (reveals Slack/hover menus)"],
       ["yi / si / I / yI", "Copy / download (save) / open image / copy image URL"],
       ["gd / :downloads", "Open Downloads manager (~/Downloads)"],
       ["g1 / Ctrl+1 / :1p", "1Password autofill modal (Enter fill · Shift+Enter login)"],

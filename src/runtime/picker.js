@@ -265,6 +265,16 @@
     );
     const pwInput = pwInputs[0] || null;
 
+    // If this is a 2FA / OTP screen (e.g. Slack's 6-box code screen or a single TOTP input
+    // with no password field) and 1Password returned a TOTP code, fill the OTP directly!
+    const singleCharBoxes = queryAllDeep(
+      'input[maxlength="1"]:not([type="hidden"]):not([disabled])'
+    ).filter((el) => isVisible(el));
+    if (!pwInput && creds.totp && singleCharBoxes.length >= 4) {
+      fillOtpCodeIntoPage(creds.totp, singleCharBoxes[0], autoSubmit);
+      return;
+    }
+
     const userSelectors = [
       'input[autocomplete="username"]:not([disabled])',
       'input[autocomplete="email"]:not([disabled])',
@@ -302,6 +312,10 @@
     }
 
     if (filled.length === 0) {
+      if (creds.totp) {
+        fillOtpCodeIntoPage(creds.totp, null, autoSubmit);
+        return;
+      }
       showToast(`1Password: no login inputs found on page`, 2600, true);
       return;
     }

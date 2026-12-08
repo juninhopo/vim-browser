@@ -59,6 +59,7 @@
       '[role="combobox"]',
       "summary",
       "label[for]",
+      'label:has(input[type="radio"], input[type="checkbox"])',
       '[role="button"]',
       '[role="link"]',
       '[role="tab"]',
@@ -84,7 +85,7 @@
     // Also include React/Next.js clickable table rows, list items, and cards that use
     // synthetic onClick + `cursor: pointer` without semantic <a/button/role/tabindex>.
     const pointerRows = queryAllDeep(
-      'tbody tr, [role="row"], [role="listitem"], [data-slot="table-row"], li, article'
+      'tbody tr, [role="row"], [role="listitem"], [data-slot="table-row"], li, article, label'
     );
     for (const el of pointerRows) {
       if (hud && (el === hud.host || hud.host.contains(el))) continue;
@@ -303,6 +304,30 @@
       state.inspectPickCb = null;
       if (cb) cb(el);
       else if (window.__VIM_INSPECTOR__) window.__VIM_INSPECTOR__.open(el);
+      return;
+    }
+
+    if (action === "hover") {
+      const r = item.rect;
+      if (r && r.width > 0 && r.height > 0) {
+        const cx = r.left + r.width * 0.5;
+        const cy = r.top + r.height * 0.5;
+        if (el) {
+          const opts = { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy };
+          try {
+            if (typeof PointerEvent === "function") {
+              el.dispatchEvent(new PointerEvent("pointerenter", opts));
+              el.dispatchEvent(new PointerEvent("pointerover", opts));
+              el.dispatchEvent(new PointerEvent("pointermove", opts));
+            }
+            el.dispatchEvent(new MouseEvent("mouseenter", opts));
+            el.dispatchEvent(new MouseEvent("mouseover", opts));
+            el.dispatchEvent(new MouseEvent("mousemove", opts));
+          } catch (_) {}
+        }
+        ipcSend({ type: "native_hover", x: cx, y: cy });
+        showToast("Hovered — press f to click revealed buttons", 1800);
+      }
       return;
     }
 
@@ -839,8 +864,8 @@
       toggleHelp(false);
       cancelHints(false);
 
-      if (action === "click") {
-        wakeVideoPlayerControls();
+      if (action === "click" || action === "hover") {
+        if (action === "click") wakeVideoPlayerControls();
         const baseTargets = collectClickableTargets();
         collectCrossOriginIframeHints((iframeTargets, coveredRects) => {
           // Filter out page elements sitting behind an active cross-origin iframe overlay
@@ -959,6 +984,8 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const ch = e.key.toLowerCase();
     if (ch.length === 1 && HINT_ALPHABET.includes(ch)) {
+      swallowNextKeyUp(e.key);
+      swallowNextKeyUp(ch);
       state.hints.typed += ch;
       updateHintsFilter();
     }

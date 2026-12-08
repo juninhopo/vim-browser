@@ -145,6 +145,7 @@ pub enum IpcMessage {
     ResizeSidebar { delta: i32 },
     DragWindow,
     NativeClick { x: f64, y: f64 },
+    NativeHover { x: f64, y: f64 },
     OpenInspector {
         tab: Option<String>,
         #[serde(default = "default_true")]
