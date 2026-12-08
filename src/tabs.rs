@@ -30,8 +30,38 @@ const INSPECTOR_PCT_DEFAULT: f64 = 42.0;
 const INSPECTOR_PCT_MIN: f64 = 20.0;
 const INSPECTOR_PCT_MAX: f64 = 80.0;
 const IPC_TOKEN_PLACEHOLDER: &str = "__VIM_IPC_TOKEN__";
-const BROWSER_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+fn detect_browser_user_agent() -> &'static str {
+    use std::sync::OnceLock;
+    static UA: OnceLock<String> = OnceLock::new();
+    UA.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        let safari_ver = std::process::Command::new("/usr/libexec/PlistBuddy")
+            .args([
+                "-c",
+                "Print :CFBundleShortVersionString",
+                "/Applications/Safari.app/Contents/Info.plist",
+            ])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "26.0".to_string());
+        #[cfg(not(target_os = "macos"))]
+        let safari_ver = "26.0".to_string();
+
+        // Trim patch segment if present (e.g. "26.6.2" -> "26.6") to match real Safari UA format.
+        let mut parts = safari_ver.split('.');
+        let short_ver = match (parts.next(), parts.next()) {
+            (Some(maj), Some(min)) => format!("{maj}.{min}"),
+            (Some(maj), None) => format!("{maj}.0"),
+            _ => "26.0".to_string(),
+        };
+        format!(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{short_ver} Safari/605.1.15"
+        )
+    })
+}
 
 #[cfg(target_os = "macos")]
 fn enable_webview_fullscreen(webview: &WebView) {
@@ -119,7 +149,7 @@ fn adopt_popup_webview(
 
     let wv = WebViewBuilder::new()
         .with_webview_configuration(opener.target_configuration.clone())
-        .with_user_agent(BROWSER_USER_AGENT)
+        .with_user_agent(detect_browser_user_agent())
         .with_bounds(bounds)
         .with_visible(true)
         .build_as_child(&parent)
@@ -368,11 +398,12 @@ impl TabManager {
         let dl_start_proxy = proxy.clone();
         let dl_done_proxy = proxy.clone();
         let load_proxy = proxy.clone();
+        let nav_proxy = proxy.clone();
         let tab_token = self.session_token.clone();
         let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
         let mut builder = WebViewBuilder::new()
-            .with_user_agent(BROWSER_USER_AGENT)
+            .with_user_agent(detect_browser_user_agent())
             .with_bounds(bounds)
             .with_visible(activate)
             .with_initialization_script(runtime_js)
@@ -385,6 +416,32 @@ impl TabManager {
                     loading,
                     url,
                 });
+            })
+            .with_navigation_handler(move |url| {
+                let lower = url.to_ascii_lowercase();
+                let allowed = lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("file://")
+                    || lower.starts_with("about:")
+                    || lower.starts_with("data:")
+                    || lower.starts_with("blob:")
+                    || lower.starts_with("javascript:");
+                if !allowed {
+                    let scheme = url.split(':').next().unwrap_or("app");
+                    let _ = nav_proxy.send_event(UserEvent::PageLoad {
+                        tab_id: id,
+                        loading: false,
+                        url: String::new(),
+                    });
+                    let _ = nav_proxy.send_event(UserEvent::Toast {
+                        message: format!(
+                            "Blocked external app redirect ({scheme}://) — staying in browser"
+                        ),
+                        is_error: false,
+                    });
+                    return false;
+                }
+                true
             })
             .with_new_window_req_handler(move |url, features| {
                 // NEVER allow external floating windows. Every new window request becomes an
@@ -2228,9 +2285,10 @@ impl TabManager {
             return Err("no active tab".to_string());
         };
         let t_json = serde_json::to_string(&self.session_token).map_err(|e| e.to_string())?;
-        let js_json = serde_json::to_string(js).map_err(|e| e.to_string())?;
+        // Execute directly via WKWebView evaluate_script (exempt from page script-src / unsafe-eval CSP)
+        // and send the result back through the token-authenticated __VIM_AGENT_REPLY__ hook.
         let script = format!(
-            "window.__VIM_AGENT_EVAL__ && window.__VIM_AGENT_EVAL__({t_json}, {req_id}, {js_json});"
+            "(async () => {{ try {{ const __r = await (async () => {{ {js} }})(); window.__VIM_AGENT_REPLY__ && window.__VIM_AGENT_REPLY__({t_json}, {req_id}, true, __r); }} catch (__e) {{ window.__VIM_AGENT_REPLY__ && window.__VIM_AGENT_REPLY__({t_json}, {req_id}, false, (__e && __e.message) || String(__e)); }} }})();"
         );
         wv.evaluate_script(&script).map_err(|e| e.to_string())
     }

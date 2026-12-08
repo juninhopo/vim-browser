@@ -667,37 +667,19 @@
     );
   };
 
-  window.__VIM_AGENT_EVAL__ = (token, reqId, code) => {
+  window.__VIM_AGENT_REPLY__ = (token, reqId, ok, val) => {
     if (token !== IPC_TOKEN) return;
-    try {
-      const fn = new Function(String(code || ""));
-      const res = fn();
-      Promise.resolve(res)
-        .then((val) => {
-          let serialized = "null";
-          try {
-            serialized = JSON.stringify(val === undefined ? null : val);
-          } catch (_) {
-            serialized = JSON.stringify(String(val));
-          }
-          ipcSend({ type: "agent_eval_result", req_id: reqId, ok: true, value: serialized });
-        })
-        .catch((err) => {
-          ipcSend({
-            type: "agent_eval_result",
-            req_id: reqId,
-            ok: false,
-            value: String((err && err.message) || err),
-          });
-        });
-    } catch (err) {
-      ipcSend({
-        type: "agent_eval_result",
-        req_id: reqId,
-        ok: false,
-        value: String((err && err.message) || err),
-      });
+    let serialized = "null";
+    if (ok) {
+      try {
+        serialized = JSON.stringify(val === undefined ? null : val);
+      } catch (_) {
+        serialized = JSON.stringify(String(val));
+      }
+    } else {
+      serialized = String(val);
     }
+    ipcSend({ type: "agent_eval_result", req_id: reqId, ok: Boolean(ok), value: serialized });
   };
 
   let pageLoadingTimer = null;

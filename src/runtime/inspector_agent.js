@@ -197,8 +197,7 @@
     host.style.cssText =
       "all: initial; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
-    const hlStyle = document.createElement("style");
-    hlStyle.textContent = `
+    const hlCss = `
         .hl-box {
           display: none;
           position: fixed;
@@ -224,13 +223,28 @@
           box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
         }
     `;
+    let hlAdopted = false;
+    try {
+      if (typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in shadow) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(hlCss);
+        shadow.adoptedStyleSheets = [sheet];
+        hlAdopted = true;
+      }
+    } catch (_) {}
+    if (!hlAdopted) {
+      const hlStyle = document.createElement("style");
+      hlStyle.textContent = hlCss;
+      shadow.appendChild(hlStyle);
+    }
     const hlBox = document.createElement("div");
     hlBox.className = "hl-box";
     hlBox.id = "box";
+    hlBox.style.display = "none";
     const hlTag = document.createElement("div");
     hlTag.className = "hl-tag";
     hlTag.id = "tag";
-    shadow.appendChild(hlStyle);
+    hlTag.style.display = "none";
     shadow.appendChild(hlBox);
     shadow.appendChild(hlTag);
     document.documentElement.appendChild(host);

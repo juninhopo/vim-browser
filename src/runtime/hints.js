@@ -74,6 +74,17 @@
       (el) => el.getAttribute && el.getAttribute("aria-disabled") !== "true"
     );
 
+    // Also include React/Next.js clickable table rows, list items, and cards that use
+    // synthetic onClick + `cursor: pointer` without semantic <a/button/role/tabindex>.
+    const pointerRows = queryAllDeep('tbody tr, [role="row"], [data-slot="table-row"], li, article');
+    for (const el of pointerRows) {
+      if (hud && (el === hud.host || hud.host.contains(el))) continue;
+      if (el.getAttribute && el.getAttribute("aria-disabled") === "true") continue;
+      if (window.getComputedStyle(el).cursor === "pointer") {
+        nodes.push(el);
+      }
+    }
+
     // Also include non-semantic clickable buttons (e.g. <div style="cursor:pointer">)
     // inside Shadow DOMs and dialogs (cookie banners like AdOpt / OneTrust / chat modals).
     const modalCandidates = queryAllDeep(
@@ -513,28 +524,96 @@
     }
   }
 
+  const wokenVideoControls = [];
+
+  function restoreWokenVideoControls() {
+    while (wokenVideoControls.length > 0) {
+      const item = wokenVideoControls.pop();
+      try {
+        item.el.style.opacity = item.prevOpacity;
+        item.el.style.visibility = item.prevVisibility;
+      } catch (_) {}
+    }
+  }
+
   function wakeVideoPlayerControls() {
+    restoreWokenVideoControls();
     const videos = queryAllDeep("video");
     for (const v of videos) {
       const rect = v.getBoundingClientRect();
       if (rect.width < 100 || rect.height < 80) continue;
-      const target =
-        (v.closest &&
-          v.closest("#movie_player, .html5-video-player, .video-player, [data-a-target='video-player']")) ||
-        v;
-      try {
-        if (target.classList && target.classList.contains("ytp-autohide")) {
-          target.classList.remove("ytp-autohide");
+      const cx = Math.round(rect.left + rect.width * 0.5);
+      const cy = Math.round(rect.bottom - 24);
+      const targets = new Set([v]);
+      const rootsToScan = new Set();
+
+      // Walk up through both light DOM ancestors and Shadow DOM hosts so custom players
+      // like Reddit's <shreddit-player-2> reveal their control bars when `f` is pressed.
+      let cur = v;
+      for (let depth = 0; depth < 6 && cur; depth++) {
+        if (cur.classList && cur.classList.contains("ytp-autohide")) {
+          cur.classList.remove("ytp-autohide");
         }
-        const ev = new MouseEvent("mousemove", {
-          bubbles: true,
-          cancelable: true,
-          clientX: Math.round(rect.left + rect.width * 0.5),
-          clientY: Math.round(rect.bottom - 24),
-        });
-        target.dispatchEvent(ev);
-        v.dispatchEvent(ev);
-      } catch (_) {}
+        const root = cur.getRootNode && cur.getRootNode();
+        if (root && root !== document && root.querySelectorAll) {
+          rootsToScan.add(root);
+        }
+        const tag = (cur.tagName || "").toLowerCase();
+        if (
+          cur.id === "movie_player" ||
+          tag.includes("player") ||
+          tag.includes("video") ||
+          (cur.matches &&
+            cur.matches(".html5-video-player, .video-player, [data-a-target='video-player']"))
+        ) {
+          targets.add(cur);
+          rootsToScan.add(cur);
+          if (cur.shadowRoot) rootsToScan.add(cur.shadowRoot);
+        }
+        cur = cur.parentElement || (root && root.host) || null;
+      }
+
+      const opts = { bubbles: true, cancelable: true, composed: true, clientX: cx, clientY: cy };
+      for (const target of targets) {
+        try {
+          if (typeof PointerEvent === "function") {
+            target.dispatchEvent(new PointerEvent("pointerenter", opts));
+            target.dispatchEvent(new PointerEvent("pointermove", opts));
+          }
+          target.dispatchEvent(new MouseEvent("mouseenter", opts));
+          target.dispatchEvent(new MouseEvent("mousemove", opts));
+        } catch (_) {}
+      }
+
+      // Reveal CSS :hover-hidden control bars (opacity: 0) inside video player containers
+      // including nested Shadow DOMs (e.g. Reddit <shreddit-player> -> <shreddit-media-ui> -> .disappearing-controls).
+      const seenWake = new Set();
+      for (const scope of rootsToScan) {
+        try {
+          const candidates = queryAllDeep(
+            '[class*="control" i], [part*="control" i], [class*="bottom" i], [class*="overlay" i], [class*="bar" i], button',
+            scope
+          );
+          for (const el of candidates) {
+            if (seenWake.has(el)) continue;
+            const st = window.getComputedStyle(el);
+            if (st.display === "none") continue;
+            if (parseFloat(st.opacity) < 0.2 || st.visibility === "hidden") {
+              const er = el.getBoundingClientRect();
+              if (er.width >= 16 && er.height >= 16 && er.bottom <= rect.bottom + 20 && er.top >= rect.top - 20) {
+                seenWake.add(el);
+                wokenVideoControls.push({
+                  el,
+                  prevOpacity: el.style.opacity,
+                  prevVisibility: el.style.visibility,
+                });
+                el.style.opacity = "1";
+                el.style.visibility = "visible";
+              }
+            }
+          }
+        } catch (_) {}
+      }
     }
   }
 
@@ -832,6 +911,7 @@
   }
 
   function cancelHints(returnToNormal = true) {
+    restoreWokenVideoControls();
     const wasInspectPick = state.hints && state.hints.action === "inspect_pick";
     if (hud && hud.hintsLayer) {
       hud.hintsLayer.replaceChildren();

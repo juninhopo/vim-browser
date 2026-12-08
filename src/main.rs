@@ -199,6 +199,94 @@ fn setup_macos_edit_menu() {
 fn set_dock_icon(_png_bytes: &[u8]) {}
 
 #[cfg(target_os = "macos")]
+fn install_macos_key_monitor(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    const KEY_DOWN_MASK: u64 = 1 << 10;
+    const MOD_SHIFT: usize = 1 << 17;
+    const MOD_CTRL: usize = 1 << 18;
+    const MOD_OPT: usize = 1 << 19;
+    const MOD_CMD: usize = 1 << 20;
+
+    let block = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+        if event.is_null() {
+            return event;
+        }
+        unsafe {
+            let flags: usize = msg_send![event, modifierFlags];
+            let has_cmd = (flags & MOD_CMD) != 0;
+            let has_ctrl = (flags & MOD_CTRL) != 0;
+            let has_opt = (flags & MOD_OPT) != 0;
+            let has_shift = (flags & MOD_SHIFT) != 0;
+
+            let chars_obj: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
+            if chars_obj.is_null() {
+                return event;
+            }
+            let cstr: *const std::ffi::c_char = msg_send![chars_obj, UTF8String];
+            if cstr.is_null() {
+                return event;
+            }
+            let key = std::ffi::CStr::from_ptr(cstr).to_string_lossy();
+
+            let msg = if has_ctrl && !has_cmd && !has_opt {
+                match key.as_ref() {
+                    "h" | "H" => Some(IpcMessage::FocusSidebar),
+                    "b" | "B" => Some(IpcMessage::ToggleSidebar),
+                    _ => None,
+                }
+            } else if has_cmd && !has_ctrl && !has_opt {
+                match key.as_ref() {
+                    "w" | "W" => Some(IpcMessage::CloseTab),
+                    "t" if !has_shift => Some(IpcMessage::NewTab {
+                        url: None,
+                        open_cmd: false,
+                    }),
+                    "T" | "t" if has_shift => Some(IpcMessage::ReopenTab),
+                    "r" | "R" => Some(IpcMessage::Reload),
+                    "," => Some(IpcMessage::OpenSettings),
+                    "[" if !has_shift => Some(IpcMessage::GoBack),
+                    "]" if !has_shift => Some(IpcMessage::GoForward),
+                    "{" | "[" if has_shift => Some(IpcMessage::PrevTab),
+                    "}" | "]" if has_shift => Some(IpcMessage::NextTab),
+                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" => {
+                        let idx = (d.as_bytes()[0] - b'1') as usize;
+                        Some(IpcMessage::SwitchTab { index: idx })
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            if let Some(m) = msg {
+                let _ = proxy.send_event(UserEvent::Ipc {
+                    tab_id: tabs::SIDEBAR_TAB_ID,
+                    msg: m,
+                });
+                return std::ptr::null_mut();
+            }
+        }
+        event
+    });
+
+    unsafe {
+        let monitor: *mut AnyObject = msg_send![
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: KEY_DOWN_MASK,
+            handler: &*block
+        ];
+        let _ = monitor;
+        std::mem::forget(block);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_macos_key_monitor(_proxy: tao::event_loop::EventLoopProxy<UserEvent>) {}
+
+#[cfg(target_os = "macos")]
 pub fn style_macos_window_bg(window: &tao::window::Window, light: bool) {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -332,7 +420,8 @@ fn main() -> wry::Result<()> {
         &store.data.config.theme,
         store.data.config.ui_zoom,
     )?;
-    let restored = if cli_arg.is_none() && store.data.config.restore_session {
+    let persist_session = cli_arg.is_none() && !agent_cli;
+    let restored = if persist_session && store.data.config.restore_session {
         tab_manager
             .restore_session(&window, &proxy, &store.data.session)
             .unwrap_or(false)
@@ -374,6 +463,7 @@ fn main() -> wry::Result<()> {
         match event {
             Event::NewEvents(StartCause::Init) => {
                 setup_macos_edit_menu();
+                install_macos_key_monitor(proxy.clone());
                 set_dock_icon(APP_ICON_PNG);
                 tab_manager.focus_current_pane();
                 let bg_proxy = proxy.clone();
@@ -397,8 +487,19 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                store.save_session(tab_manager.export_session());
+                if persist_session {
+                    if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
+                }
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => {
+                if persist_session && !tab_manager.is_empty() {
+                    if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(_),
@@ -423,6 +524,11 @@ fn main() -> wry::Result<()> {
                 loading,
                 url,
             }) => {
+                log_line(&format!(
+                    "pageload tab={tab_id} state={} url={}",
+                    if loading { "started" } else { "finished" },
+                    url.chars().take(120).collect::<String>()
+                ));
                 tab_manager.set_tab_loading(&window, tab_id, loading, url);
             }
             Event::UserEvent(UserEvent::Voice(upd)) => match upd {
@@ -583,7 +689,9 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::UpdateInstalled(res)) => match res {
                 Ok(msg) => {
                     log_line(&msg);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                     *control_flow = ControlFlow::Exit;
                 }
                 Err(err) => {
@@ -1473,7 +1581,9 @@ fn main() -> wry::Result<()> {
                 IpcMessage::UpdateMeta { title, url } => {
                     store.record_visit(&url, &title);
                     tab_manager.update_meta(&window, tab_id, title, url);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::NewTab { url, open_cmd } => {
                     let target = url
@@ -1482,51 +1592,73 @@ fn main() -> wry::Result<()> {
                     if let Err(err) = tab_manager.create_tab(&window, &proxy, target, open_cmd) {
                         eprintln!("failed to open new tab: {err}");
                     } else {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                     }
                 }
                 IpcMessage::CloseTab => {
                     if tab_manager.close_active_tab(&window) || tab_manager.is_empty() {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                         *control_flow = ControlFlow::Exit;
                     } else {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                     }
                 }
                 IpcMessage::CloseTabAt { index } => {
                     if tab_manager.close_tab_at(&window, index) || tab_manager.is_empty() {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                         *control_flow = ControlFlow::Exit;
                     } else {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                     }
                 }
                 IpcMessage::ReopenTab => match tab_manager.reopen_last_tab(&window, &proxy) {
                     Ok(true) => {
-                        store.save_session(tab_manager.export_session());
+                        if persist_session {
+                    store.save_session(tab_manager.export_session());
+                }
                     }
                     Ok(false) => tab_manager.toast_active("No recently closed tabs", false),
                     Err(err) => eprintln!("failed to reopen tab: {err}"),
                 },
                 IpcMessage::NextTab => {
                     tab_manager.next_tab(&window);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::PrevTab => {
                     tab_manager.prev_tab(&window);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::SwitchTab { index } => {
                     tab_manager.switch_to(&window, index);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::MoveTab { from, to } => {
                     tab_manager.move_tab(&window, from, to);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::TogglePinTab { index } => {
                     tab_manager.toggle_pin_tab(&window, index);
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                 }
                 IpcMessage::ToggleMuteTab { index } => {
                     tab_manager.toggle_mute_tab(index);
@@ -1790,7 +1922,9 @@ fn main() -> wry::Result<()> {
                 }
                 IpcMessage::Quit => {
                     log_line("quit requested");
+                    if persist_session {
                     store.save_session(tab_manager.export_session());
+                }
                     *control_flow = ControlFlow::Exit;
                 }
                 }

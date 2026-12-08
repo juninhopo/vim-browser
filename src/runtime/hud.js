@@ -9,8 +9,7 @@
       "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
     const shadow = host.attachShadow({ mode: "closed" });
 
-    const hudStyle = document.createElement("style");
-    hudStyle.textContent = `
+    const hudCss = `
         *, *::before, *::after {
           box-sizing: border-box;
           font-family: "Menlo", "DejaVu Sans Mono", "SF Mono", ui-monospace, Monaco, Consolas, monospace;
@@ -797,7 +796,22 @@
           to { transform: rotate(360deg); }
         }
     `;
-    shadow.appendChild(hudStyle);
+    // Use Constructable Stylesheets (adoptedStyleSheets) so strict `style-src` CSPs
+    // (e.g. Slack, Stripe, banking apps) can never block our HUD styles.
+    let adopted = false;
+    try {
+      if (typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in shadow) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(hudCss);
+        shadow.adoptedStyleSheets = [sheet];
+        adopted = true;
+      }
+    } catch (_) {}
+    if (!adopted) {
+      const hudStyle = document.createElement("style");
+      hudStyle.textContent = hudCss;
+      shadow.appendChild(hudStyle);
+    }
 
     // Build HUD DOM via createElement (zero innerHTML) so strict Trusted Types CSPs
     // like accounts.google.com / Gmail / Docs can never block the status bar or overlays.
@@ -819,7 +833,7 @@
 
     const helpRows = [
       ["f / F", "Hint click / open link in new tab"],
-      ["yi / si / I / yI", "Copy / save / open image / copy image URL"],
+      ["yi / si / I / yI", "Copy / download (save) / open image / copy image URL"],
       ["gd / :downloads", "Open Downloads manager (~/Downloads)"],
       ["g1 / Ctrl+1 / :1p", "1Password autofill modal (Enter fill · Shift+Enter login)"],
       ["gl / Ctrl+3 / g3", "Passwords quick-fill modal / open Passwords Vault (:pass)"],
@@ -1019,6 +1033,11 @@
       )
     );
     shadow.appendChild(hudRoot);
+    // Belt-and-suspenders CSSOM display:none so hidden overlays can never leak even if CSP blocks <style>.
+    for (const hid of ["hintsLayer", "scrollTrack", "dlCard", "pickerWrap", "help", "voicePill", "cmdSuggest", "cmdWrap"]) {
+      const el = shadow.getElementById(hid);
+      if (el) el.style.display = "none";
+    }
 
     const dlCard = shadow.getElementById("dlCard");
     dlCard.addEventListener("click", () => {
@@ -1605,6 +1624,9 @@
     },
     true
   );
+  let autoBlurWindowStart = 0;
+  let autoBlurCount = 0;
+
   window.addEventListener(
     "focusin",
     () => {
@@ -1621,8 +1643,17 @@
       const active = getDeepActiveElement();
       if (isEditable(active)) {
         if (!state.allowInsert) {
-          // Block page autofocus on load: user must explicitly pick an input (f, gi, or click).
-          if (typeof active.blur === "function") active.blur();
+          // Block page autofocus on load, with a loop guard so focus-trap SPAs (like Slack)
+          // that synchronously re-focus on blur can never trigger a 100% CPU focus/blur storm.
+          const now = Date.now();
+          if (now - autoBlurWindowStart > 400) {
+            autoBlurWindowStart = now;
+            autoBlurCount = 0;
+          }
+          autoBlurCount++;
+          if (autoBlurCount <= 2 && typeof active.blur === "function") {
+            active.blur();
+          }
           setMode(MODES.NORMAL);
         } else {
           setMode(MODES.INSERT);
@@ -1724,11 +1755,10 @@
       setMode(MODES.NORMAL);
     }
 
-    // Keep HUD last in documentElement so sticky banners cannot paint over our status bar.
-    if (document.documentElement && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => ensureHudOnTop());
-      obs.observe(document.documentElement, { childList: true });
-    }
+    // Ensure HUD is mounted at the end of documentElement once on ready.
+    // Do NOT attach a continuous MutationObserver on documentElement: SPAs like Slack
+    // re-append their own portal roots on mutation, causing a 100% CPU ping-pong loop.
+    ensureHudOnTop();
   }
 
   if (document.readyState === "loading") {

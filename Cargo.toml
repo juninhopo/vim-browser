@@ -1,11 +1,12 @@
 [package]
 name = "vim-browser"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 
 [dependencies]
 arboard = "3"
 base64 = "0.22"
+block2 = "0.6"
 cpal = "0.18"
 image = "0.25"
 objc2 = "0.6"
