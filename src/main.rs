@@ -630,6 +630,20 @@ fn main() -> wry::Result<()> {
                     }
                 });
             }
+            Event::Opened { urls } => {
+                for u in urls {
+                    let s = u.to_string();
+                    if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("file://") {
+                        log_line(&format!("opened external url: {s}"));
+                        if tab_manager.create_tab(&window, &proxy, &s, false).is_ok()
+                            && persist_session
+                        {
+                            store.save_session(tab_manager.export_session());
+                        }
+                    }
+                }
+                window.set_focus();
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
