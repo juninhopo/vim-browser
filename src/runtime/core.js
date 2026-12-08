@@ -87,6 +87,66 @@
     } catch (_) {}
   }
 
+  // Bridge Web Notifications (Slack, Gmail, WhatsApp Web, etc.) to macOS Notification Center.
+  try {
+    class VimNotification extends EventTarget {
+      constructor(title, options = {}) {
+        super();
+        this.title = String(title || "Notification");
+        this.body = String((options && options.body) || "");
+        this.tag = String((options && options.tag) || "");
+        this.silent = Boolean(options && options.silent);
+        this.onclick = null;
+        this.onclose = null;
+        this.onerror = null;
+        this.onshow = null;
+        ipcSend({
+          type: "web_notification",
+          title: this.title,
+          body: this.body,
+          origin: window.location.host || window.location.href,
+        });
+        setTimeout(() => {
+          const ev = new Event("show");
+          if (typeof this.onshow === "function") {
+            try { this.onshow(ev); } catch (_) {}
+          }
+          this.dispatchEvent(ev);
+        }, 0);
+      }
+      close() {
+        const ev = new Event("close");
+        if (typeof this.onclose === "function") {
+          try { this.onclose(ev); } catch (_) {}
+        }
+        this.dispatchEvent(ev);
+      }
+      static get permission() {
+        return "granted";
+      }
+      static requestPermission(cb) {
+        if (typeof cb === "function") {
+          try { cb("granted"); } catch (_) {}
+        }
+        return Promise.resolve("granted");
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      value: VimNotification,
+      writable: true,
+      configurable: true,
+    });
+    if (
+      typeof ServiceWorkerRegistration !== "undefined" &&
+      ServiceWorkerRegistration.prototype
+    ) {
+      ServiceWorkerRegistration.prototype.showNotification = function (title, options = {}) {
+        new VimNotification(title, options);
+        return Promise.resolve();
+      };
+    }
+  } catch (_) {}
+
   // Track closed Shadow DOM roots created by page scripts (cookie modals, widgets, etc.)
   // so hints (`f`, `yi`, `gP`) can click buttons even inside closed Shadow DOMs.
   const trackedShadowRoots = new WeakMap();

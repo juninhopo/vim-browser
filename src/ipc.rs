@@ -191,6 +191,11 @@ pub enum IpcMessage {
     VoiceToggle,
     VoiceStop,
     VoiceCancel,
+    WebNotification {
+        title: String,
+        body: String,
+        origin: String,
+    },
     ImportChromeBookmarks,
     ImportChrome {
         #[serde(default)]

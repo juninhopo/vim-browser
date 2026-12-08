@@ -282,6 +282,21 @@ async function run() {
     })()`);
     assert(fState.stayedInHints, "'f' entered HINTS mode cleanly with treeitem/listitem/contenteditable targets");
 
+    console.log("6. Testing native Web Notification bridge (Slack/Gmail):");
+    await evalJs(`
+      window.__IPC_LOG__.length = 0;
+      new Notification("Slack — #general", { body: "Deploy finished!" });
+    `);
+    const notifMsg = await evalJs(`({
+      perm: Notification.permission,
+      ipc: window.__IPC_LOG__.find(m => m.type === "web_notification"),
+    })`);
+    assert(notifMsg.perm === "granted", "Notification.permission is 'granted'");
+    assert(
+      notifMsg.ipc && notifMsg.ipc.title === "Slack — #general" && notifMsg.ipc.body === "Deploy finished!",
+      `new Notification() bridged to IPC cleanly: ${JSON.stringify(notifMsg.ipc)}`
+    );
+
     console.log("\nALL HEADLESS E2E RUNTIME TESTS PASSED!");
     ws.close();
   } finally {

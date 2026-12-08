@@ -198,6 +198,152 @@ fn setup_macos_edit_menu() {
 #[cfg(not(target_os = "macos"))]
 fn set_dock_icon(_png_bytes: &[u8]) {}
 
+fn friendly_origin_label(origin: &str) -> String {
+    let host = origin
+        .trim()
+        .trim_start_matches("www.")
+        .to_ascii_lowercase();
+    if host.contains("whatsapp.com") {
+        "WhatsApp".to_string()
+    } else if host.contains("slack.com") {
+        "Slack".to_string()
+    } else if host == "mail.google.com" {
+        "Gmail".to_string()
+    } else if host.contains("github.com") {
+        "GitHub".to_string()
+    } else if host.contains("linear.app") {
+        "Linear".to_string()
+    } else if host.contains("discord.com") {
+        "Discord".to_string()
+    } else if host.contains("gemini.google.com") {
+        "Gemini".to_string()
+    } else if host.contains("calendar.google.com") {
+        "Google Calendar".to_string()
+    } else {
+        host
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "UserNotifications", kind = "framework")]
+unsafe extern "C" {}
+
+#[cfg(target_os = "macos")]
+fn is_running_in_app_bundle() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(|s| s.contains(".app/Contents/MacOS/")))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn request_macos_notification_auth() {
+    if !is_running_in_app_bundle() {
+        return;
+    }
+    use block2::RcBlock;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+
+    // UNAuthorizationOptionBadge (1) | Sound (2) | Alert (4) = 7
+    const AUTH_OPTIONS: usize = 1 | 2 | 4;
+    let completion = RcBlock::new(|_granted: Bool, _err: *mut AnyObject| {});
+    unsafe {
+        let center: *mut AnyObject =
+            msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+        if !center.is_null() {
+            let _: () = msg_send![
+                center,
+                requestAuthorizationWithOptions: AUTH_OPTIONS,
+                completionHandler: &*completion
+            ];
+            std::mem::forget(completion);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn request_macos_notification_auth() {}
+
+#[cfg(target_os = "macos")]
+fn send_macos_notification(title: &str, body: &str, origin: &str) {
+    let t: String = title.trim().chars().take(120).collect();
+    let b: String = body.trim().chars().take(240).collect();
+    let sub = friendly_origin_label(origin);
+
+    // When running inside VimBrowser.app (has CFBundleIdentifier + AppIcon.icns), deliver via
+    // modern macOS UNUserNotificationCenter so banners display VimBrowser's own V icon!
+    if is_running_in_app_bundle() {
+        use block2::RcBlock;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+
+        let completion = RcBlock::new(|_err: *mut AnyObject| {});
+        unsafe {
+            let center: *mut AnyObject =
+                msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+            let content: *mut AnyObject = msg_send![class!(UNMutableNotificationContent), new];
+            if !center.is_null() && !content.is_null() {
+                let make_ns = |s: &str| -> *mut AnyObject {
+                    let c = std::ffi::CString::new(s.replace('\0', "")).unwrap_or_default();
+                    msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+                };
+                let _: () = msg_send![content, setTitle: make_ns(&t)];
+                let _: () = msg_send![content, setBody: make_ns(&b)];
+                if !sub.is_empty() {
+                    let _: () = msg_send![content, setSubtitle: make_ns(&sub)];
+                }
+                let sound: *mut AnyObject = msg_send![class!(UNNotificationSound), defaultSound];
+                if !sound.is_null() {
+                    let _: () = msg_send![content, setSound: sound];
+                }
+                let ts_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let id_str = format!("vb-{ts_ms}");
+                let req: *mut AnyObject = msg_send![
+                    class!(UNNotificationRequest),
+                    requestWithIdentifier: make_ns(&id_str),
+                    content: content,
+                    trigger: std::ptr::null::<AnyObject>()
+                ];
+                if !req.is_null() {
+                    let _: () = msg_send![
+                        center,
+                        addNotificationRequest: req,
+                        withCompletionHandler: &*completion
+                    ];
+                    std::mem::forget(completion);
+                    return;
+                }
+            }
+        }
+    }
+
+    // Fallback for `cargo run` dev binary (no .app bundle): safe osascript via argv.
+    std::thread::spawn(move || {
+        let script = r#"on run argv
+  set nTitle to item 1 of argv
+  set nBody to item 2 of argv
+  set nSub to item 3 of argv
+  if nSub is not "" then
+    display notification nBody with title nTitle subtitle nSub sound name "Glass"
+  else
+    display notification nBody with title nTitle sound name "Glass"
+  end if
+end run"#;
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", script, "--", &t, &b, &sub])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn send_macos_notification(_title: &str, _body: &str, _origin: &str) {}
+
 #[cfg(target_os = "macos")]
 fn install_macos_key_monitor(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use block2::RcBlock;
@@ -464,6 +610,7 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::Init) => {
                 setup_macos_edit_menu();
                 install_macos_key_monitor(proxy.clone());
+                request_macos_notification_auth();
                 set_dock_icon(APP_ICON_PNG);
                 tab_manager.focus_current_pane();
                 let bg_proxy = proxy.clone();
@@ -1781,6 +1928,15 @@ fn main() -> wry::Result<()> {
                         sess.cancel();
                     }
                     tab_manager.push_voice_status_to_active(false, "", 0.0, 0);
+                }
+                IpcMessage::WebNotification {
+                    title,
+                    body,
+                    origin,
+                } => {
+                    if store.data.config.notifications_enabled {
+                        send_macos_notification(&title, &body, &origin);
+                    }
                 }
                 IpcMessage::AgentEvalResult { req_id, ok, value } => {
                     if let Some(reply) = pending_agent_evals.remove(&req_id) {

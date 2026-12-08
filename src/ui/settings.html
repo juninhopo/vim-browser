@@ -464,6 +464,16 @@
           <span class="pill on" id="sessionPill">ON</span>
         </div>
       </div>
+
+      <div class="row" data-item="notifications_enabled">
+        <div class="row-info">
+          <div class="row-label">Desktop Notifications (macOS)</div>
+          <div class="row-desc">Deliver web notifications from Slack, Gmail, and web apps to macOS Notification Center</div>
+        </div>
+        <div class="control">
+          <span class="pill on" id="notifPill">ON</span>
+        </div>
+      </div>
     </div>
     </div>
 
@@ -634,6 +644,7 @@
       const sidebarPill = document.getElementById("sidebarPill");
       const autofocusPill = document.getElementById("autofocusPill");
       const sessionPill = document.getElementById("sessionPill");
+      const notifPill = document.getElementById("notifPill");
       const agentPill = document.getElementById("agentPill");
       const versionLabel = document.getElementById("versionLabel");
       const updateDesc = document.getElementById("updateDesc");
@@ -665,6 +676,7 @@
           sidebar_visible: true,
           block_autofocus: true,
           restore_session: true,
+          notifications_enabled: true,
           agent_bridge: false,
         },
       };
@@ -727,6 +739,9 @@
 
         sessionPill.textContent = state.config.restore_session ? "ON" : "OFF";
         sessionPill.className = state.config.restore_session ? "pill on" : "pill off";
+
+        notifPill.textContent = state.config.notifications_enabled ? "ON" : "OFF";
+        notifPill.className = state.config.notifications_enabled ? "pill on" : "pill off";
 
         agentPill.textContent = state.config.agent_bridge ? "ON" : "OFF";
         agentPill.className = state.config.agent_bridge ? "pill on" : "pill off";
@@ -909,6 +924,12 @@
         }
         if (item === "restore_session") {
           state.config.restore_session = !state.config.restore_session;
+          render();
+          saveConfig();
+          return;
+        }
+        if (item === "notifications_enabled") {
+          state.config.notifications_enabled = !state.config.notifications_enabled;
           render();
           saveConfig();
           return;

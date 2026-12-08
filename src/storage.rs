@@ -66,6 +66,8 @@ pub struct BrowserConfig {
     pub backup_paths: Vec<String>,
     #[serde(default)]
     pub agent_bridge: bool,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
 }
 
 fn default_ui_zoom() -> f64 {
@@ -100,6 +102,7 @@ impl Default for BrowserConfig {
             ui_zoom: 1.0,
             backup_paths: Vec::new(),
             agent_bridge: false,
+            notifications_enabled: true,
         }
     }
 }
