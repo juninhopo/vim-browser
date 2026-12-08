@@ -466,9 +466,50 @@
     return list.length > 0 ? list[0].el : root;
   }
 
+  function findLargeCrossOriginIframe() {
+    let best = null;
+    let bestArea = 0;
+    for (const f of document.querySelectorAll("iframe")) {
+      const r = f.getBoundingClientRect();
+      if (r.width < window.innerWidth * 0.45 || r.height < window.innerHeight * 0.45) continue;
+      const st = window.getComputedStyle(f);
+      if (st.display === "none" || st.visibility === "hidden") continue;
+      let crossOrigin = false;
+      try {
+        void f.contentDocument.body;
+      } catch (_) {
+        crossOrigin = true;
+      }
+      if (crossOrigin && f.contentWindow) {
+        const area = r.width * r.height;
+        if (area > bestArea) {
+          bestArea = area;
+          best = f;
+        }
+      }
+    }
+    return best;
+  }
+
   function scrollByDelta(dx, dy) {
-    const target = findScrollTarget(dy !== 0 ? "y" : "x");
-    if (!target || target === document.scrollingElement) {
+    const axis = dy !== 0 ? "y" : "x";
+    const target = findScrollTarget(axis);
+    const isRoot = !target || target === document.scrollingElement;
+    const targetCanScroll = isRoot
+      ? isRootScrollable(axis)
+      : isElementScrollable(target, axis);
+
+    if (!targetCanScroll) {
+      const frame = findLargeCrossOriginIframe();
+      if (frame && frame.contentWindow) {
+        try {
+          frame.contentWindow.postMessage({ __vimBrowserScroll: true, dx, dy }, "*");
+          return;
+        } catch (_) {}
+      }
+    }
+
+    if (isRoot) {
       window.scrollBy({ left: dx, top: dy, behavior: "auto" });
     } else {
       target.scrollBy({ left: dx, top: dy, behavior: "auto" });
@@ -479,6 +520,19 @@
   function scrollToEdge(edge) {
     const target = findScrollTarget("y");
     const isRoot = !target || target === document.scrollingElement;
+    const targetCanScroll = isRoot
+      ? isRootScrollable("y")
+      : isElementScrollable(target, "y");
+
+    if (!targetCanScroll) {
+      const frame = findLargeCrossOriginIframe();
+      if (frame && frame.contentWindow) {
+        try {
+          frame.contentWindow.postMessage({ __vimBrowserScroll: true, edge }, "*");
+          return;
+        } catch (_) {}
+      }
+    }
 
     if (edge === "top") {
       if (isRoot) window.scrollTo({ top: 0, behavior: "auto" });

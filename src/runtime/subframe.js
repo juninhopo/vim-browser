@@ -67,6 +67,26 @@
     },
     true
   );
+  // Cross-origin iframe scroll bridge: allows top-frame Vim motions (j/k/d/u/gg/G)
+  // to scroll full-page cross-origin iframes like Claude Artifacts, CodePen, Sandboxes.
+  window.addEventListener("message", (ev) => {
+    const data = ev.data;
+    if (!data || data.__vimBrowserScroll !== true) return;
+    if (data.edge === "top") {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    if (data.edge === "bottom") {
+      const maxY = Math.max(
+        document.documentElement ? document.documentElement.scrollHeight : 0,
+        document.body ? document.body.scrollHeight : 0
+      );
+      window.scrollTo({ top: maxY, behavior: "auto" });
+      return;
+    }
+    window.scrollBy({ left: Number(data.dx) || 0, top: Number(data.dy) || 0, behavior: "auto" });
+  });
+
   // Cross-origin iframe hint scanner: when top frame presses `f`, report visible clickable
   // rects (relative to this iframe's viewport) so top frame can place hint badges directly
   // on buttons inside cross-origin widgets (Gmail "Não trocar"/"Quero", account menu, etc.).
