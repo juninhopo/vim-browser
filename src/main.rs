@@ -1,6 +1,7 @@
 mod adblock;
 mod agent;
 mod downloads;
+mod embed;
 mod files;
 mod ipc;
 mod metrics;
@@ -625,6 +626,9 @@ pub enum UserEvent {
         tab_id: usize,
         notif_id: String,
     },
+    Embed(embed::EmbedCommand),
+    EmbedTick,
+    EmbedClosed,
 }
 
 fn main() -> wry::Result<()> {
@@ -637,11 +641,15 @@ fn main() -> wry::Result<()> {
         .filter(|s| s.available)
         .map(|s| s.path)
         .collect();
+    let embed_sock = std::env::var("PIXEL_EMBED").ok().filter(|s| !s.trim().is_empty());
+    let embed_mode = embed_sock.is_some();
     let mut agent_cli = false;
     let mut cli_arg: Option<String> = None;
     for arg in std::env::args().skip(1) {
         if arg == "--agent" {
             agent_cli = true;
+        } else if arg == "--embed" || (embed_mode && arg == "open" && cli_arg.is_none()) {
+            continue;
         } else if cli_arg.is_none() {
             cli_arg = Some(arg);
         }
@@ -662,13 +670,18 @@ fn main() -> wry::Result<()> {
     ));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    set_dock_icon(APP_ICON_PNG);
+    if embed_mode {
+        #[cfg(target_os = "macos")]
+        embed::set_macos_accessory_policy();
+    } else {
+        set_dock_icon(APP_ICON_PNG);
+    }
     let proxy = event_loop.create_proxy();
 
     let mut window_builder = WindowBuilder::new()
         .with_title("vim-browser")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(800.0, 600.0));
+        .with_min_inner_size(LogicalSize::new(320.0, 200.0));
     #[cfg(target_os = "macos")]
     {
         use tao::platform::macos::WindowBuilderExtMacOS;
@@ -680,18 +693,27 @@ fn main() -> wry::Result<()> {
     let window = window_builder
         .build(&event_loop)
         .expect("failed to create window");
+    if embed_mode {
+        #[cfg(target_os = "macos")]
+        embed::hide_window_offscreen(&window);
+    }
     let is_light = store.data.config.theme == "light";
     style_macos_window_bg(&window, is_light);
 
     let mut tab_manager = TabManager::new(
         &window,
         &proxy,
-        store.data.config.sidebar_visible,
+        if embed_mode {
+            false
+        } else {
+            store.data.config.sidebar_visible
+        },
         &store.data.config.theme,
         store.data.config.ui_zoom,
         store.data.config.adblock_enabled,
+        embed_mode,
     )?;
-    let persist_session = cli_arg.is_none() && !agent_cli;
+    let persist_session = !embed_mode && cli_arg.is_none() && !agent_cli;
     let restored = if persist_session && store.data.config.restore_session {
         tab_manager
             .restore_session(&window, &proxy, &store.data.session)
@@ -704,7 +726,7 @@ fn main() -> wry::Result<()> {
     }
 
     let mut agent_server: Option<agent::AgentServer> =
-        if agent_cli || store.data.config.agent_bridge {
+        if !embed_mode && (agent_cli || store.data.config.agent_bridge) {
             match agent::AgentServer::start(proxy.clone()) {
                 Ok(srv) => {
                     log_line(&format!(
@@ -727,17 +749,34 @@ fn main() -> wry::Result<()> {
         std::sync::mpsc::Sender<agent::AgentResponse>,
     > = std::collections::HashMap::new();
     let mut voice_session: Option<voice::VoiceSession> = None;
+    let mut embed_client: Option<embed::EmbedClient> = embed_sock.as_deref().and_then(|sock| {
+        match embed::EmbedClient::connect(sock, proxy.clone()) {
+            Ok(c) => {
+                log_line(&format!("PIXEL_EMBED connected to {sock}"));
+                Some(c)
+            }
+            Err(err) => {
+                log_line(&err);
+                None
+            }
+        }
+    });
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::NewEvents(StartCause::Init) => {
-                setup_macos_edit_menu();
-                install_macos_key_monitor(proxy.clone());
-                request_macos_notification_auth(proxy.clone());
-                set_dock_icon(APP_ICON_PNG);
-                tab_manager.focus_current_pane();
+                if !embed_mode {
+                    setup_macos_edit_menu();
+                    install_macos_key_monitor(proxy.clone());
+                    request_macos_notification_auth(proxy.clone());
+                    set_dock_icon(APP_ICON_PNG);
+                    tab_manager.focus_current_pane();
+                } else {
+                    #[cfg(target_os = "macos")]
+                    embed::hide_window_offscreen(&window);
+                }
                 let bg_proxy = proxy.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -826,6 +865,92 @@ fn main() -> wry::Result<()> {
                         store.save_session(tab_manager.export_session());
                     }
                     tab_manager.dispatch_notification_click(tab_id, &notif_id);
+                }
+            }
+            Event::UserEvent(UserEvent::EmbedClosed) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::EmbedTick) => {
+                if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                    ec.capture_and_send_frame(wv);
+                }
+            }
+            Event::UserEvent(UserEvent::Embed(cmd)) => {
+                use embed::EmbedCommand;
+                let scale = window.scale_factor().max(1.0);
+                match cmd {
+                    EmbedCommand::Init {
+                        cols,
+                        rows,
+                        width,
+                        height,
+                        ..
+                    }
+                    | EmbedCommand::Size {
+                        cols,
+                        rows,
+                        width,
+                        height,
+                    } => {
+                        if let Some(ec) = &mut embed_client {
+                            ec.cols = cols;
+                            ec.rows = rows;
+                            ec.width = width.max(64);
+                            ec.height = height.max(64);
+                        }
+                        let lw = (width.max(64) as f64 / scale).max(200.0);
+                        let lh = (height.max(64) as f64 / scale).max(120.0);
+                        window.set_inner_size(LogicalSize::new(lw, lh));
+                        tab_manager.resize_all(&window);
+                        if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                            ec.capture_and_send_frame(wv);
+                        }
+                    }
+                    EmbedCommand::Key { key, text, mods } => {
+                        let dom_key = embed::map_embed_key_to_dom(&key, &text);
+                        let _ = tab_manager.agent_dispatch_key(
+                            &dom_key,
+                            mods.ctrl,
+                            mods.super_key,
+                            mods.shift,
+                            mods.alt,
+                        );
+                        if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                            ec.capture_and_send_frame(wv);
+                        }
+                    }
+                    EmbedCommand::Paste { text } => {
+                        tab_manager.push_voice_insert_to_active(&text);
+                        if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                            ec.capture_and_send_frame(wv);
+                        }
+                    }
+                    EmbedCommand::Mouse { kind, x, y, .. } => {
+                        let lx = x as f64 / scale;
+                        let ly = y as f64 / scale;
+                        match kind.as_str() {
+                            "down" => tab_manager.embed_click(lx, ly),
+                            "move" => tab_manager.native_hover(&window, lx, ly),
+                            "wheel_up" => {
+                                let _ = tab_manager.agent_dispatch_key("k", false, false, false, false);
+                            }
+                            "wheel_down" => {
+                                let _ = tab_manager.agent_dispatch_key("j", false, false, false, false);
+                            }
+                            _ => {}
+                        }
+                        if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                            ec.capture_and_send_frame(wv);
+                        }
+                    }
+                    EmbedCommand::Visible { value } => {
+                        if value {
+                            if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                                ec.capture_and_send_frame(wv);
+                            }
+                        }
+                    }
+                    EmbedCommand::Focus { .. } | EmbedCommand::Other => {}
                 }
             }
             Event::UserEvent(UserEvent::Voice(upd)) => match upd {
@@ -1239,6 +1364,9 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 IpcMessage::CopyText { text } => {
+                    if let Some(ec) = &embed_client {
+                        ec.send_clipboard(&text);
+                    }
                     if let Err(err) = ipc::copy_text(&text) {
                         eprintln!("failed to copy text: {err}");
                     }
@@ -1889,11 +2017,14 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 IpcMessage::UpdateMeta { title, url } => {
+                    if let Some(ec) = &embed_client {
+                        ec.send_title(&title);
+                    }
                     store.record_visit(&url, &title);
                     tab_manager.update_meta(&window, tab_id, title, url);
                     if persist_session {
-                    store.save_session(tab_manager.export_session());
-                }
+                        store.save_session(tab_manager.export_session());
+                    }
                 }
                 IpcMessage::NewTab { url, open_cmd } => {
                     let target = url
@@ -1992,7 +2123,14 @@ fn main() -> wry::Result<()> {
                     let _ = window.drag_window();
                 }
                 IpcMessage::NativeClick { x, y } => {
-                    tab_manager.native_click(&window, x, y);
+                    if embed_mode {
+                        tab_manager.embed_click(x, y);
+                        if let (Some(ec), Some(wv)) = (&embed_client, tab_manager.active_webview()) {
+                            ec.capture_and_send_frame(wv);
+                        }
+                    } else {
+                        tab_manager.native_click(&window, x, y);
+                    }
                 }
                 IpcMessage::NativeHover { x, y } => {
                     tab_manager.native_hover(&window, x, y);

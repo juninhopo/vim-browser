@@ -672,7 +672,7 @@
   function closePromptBar() {
     if (!hud) return;
     hud.cmdWrap.style.display = "none";
-    if (hud.dockEl) {
+    if (hud.dockEl && !state.inlineDock) {
       hud.dockEl.style.display = "none";
     }
     if (hud.cmdSuggest) {
@@ -795,23 +795,86 @@
     renderTabs();
   };
 
+  window.__VIM_EMBED_CLICK__ = (token, x, y) => {
+    if (token !== IPC_TOKEN) return false;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit) return false;
+    const target =
+      (hit.closest && hit.closest("a[href], button, [role='button'], [role='link'], input, textarea, select, label")) ||
+      hit;
+    state.allowInsert = true;
+    if (typeof target.focus === "function") target.focus();
+    const opts = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y };
+    try {
+      if (typeof PointerEvent === "function") {
+        target.dispatchEvent(new PointerEvent("pointerdown", opts));
+        target.dispatchEvent(new PointerEvent("pointerup", opts));
+      }
+      target.dispatchEvent(new MouseEvent("mousedown", opts));
+      target.dispatchEvent(new MouseEvent("mouseup", opts));
+      if (typeof target.click === "function") target.click();
+      else target.dispatchEvent(new MouseEvent("click", opts));
+    } catch (_) {}
+    return true;
+  };
+
   window.__VIM_AGENT_KEY__ = (token, key, opts) => {
     if (token !== IPC_TOKEN) return;
     const o = opts || {};
-    const target = document.activeElement && document.activeElement !== document.body
-      ? document.activeElement
-      : window;
-    target.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: String(key || ""),
-        bubbles: true,
-        cancelable: true,
-        ctrlKey: Boolean(o.ctrl),
-        metaKey: Boolean(o.meta),
-        shiftKey: Boolean(o.shift),
-        altKey: Boolean(o.alt),
-      })
-    );
+    const k = String(key || "");
+    // Resolve inputs inside our closed Shadow DOM HUD (cmdInput, helpSearch, pickerInput)
+    // since document.activeElement retargets them to `hud.host`.
+    let active = getDeepActiveElement();
+    if (hud && active === hud.host) {
+      if ((state.mode === MODES.COMMAND || state.mode === MODES.FIND) && hud.cmdInput) {
+        active = hud.cmdInput;
+      } else if (state.mode === MODES.PICKER && hud.pickerInput) {
+        active = hud.pickerInput;
+      } else if (state.helpOpen && hud.helpSearch) {
+        active = hud.helpSearch;
+      }
+    }
+    const target = active && active !== document.body ? active : window;
+    const ev = new KeyboardEvent("keydown", {
+      key: k,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      ctrlKey: Boolean(o.ctrl),
+      metaKey: Boolean(o.meta),
+      shiftKey: Boolean(o.shift),
+      altKey: Boolean(o.alt),
+    });
+    target.dispatchEvent(ev);
+    // In offscreen embed mode, synthetic KeyboardEvents do not insert characters into focused
+    // inputs natively; apply printable text & Backspace directly when not prevented by our HUD.
+    if (!ev.defaultPrevented && !o.ctrl && !o.meta && !o.alt && isEditable(active)) {
+      const tag = (active.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        const start = typeof active.selectionStart === "number" ? active.selectionStart : active.value.length;
+        const end = typeof active.selectionEnd === "number" ? active.selectionEnd : active.value.length;
+        const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+        const setVal = (v, pos) => {
+          if (setter) setter.call(active, v);
+          else active.value = v;
+          try { active.setSelectionRange(pos, pos); } catch (_) {}
+          active.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        if (k === "Backspace") {
+          if (start !== end) setVal(active.value.slice(0, start) + active.value.slice(end), start);
+          else if (start > 0) setVal(active.value.slice(0, start - 1) + active.value.slice(end), start - 1);
+        } else if (k.length === 1) {
+          setVal(active.value.slice(0, start) + k + active.value.slice(end), start + 1);
+        }
+      } else if (active.isContentEditable) {
+        if (k === "Backspace") {
+          try { document.execCommand("delete"); } catch (_) {}
+        } else if (k.length === 1) {
+          try { document.execCommand("insertText", false, k); } catch (_) {}
+        }
+      }
+    }
   };
 
   window.__VIM_AGENT_REPLY__ = (token, reqId, ok, val) => {
@@ -929,6 +992,13 @@
       showToast(`Voice inserted (${clean.length} chars)`, 2000);
     } catch (_) {
       showToast(`Voice copied to clipboard`, 2400);
+    }
+  };
+
+  window.__VIM_SHOW_INLINE_DOCK__ = () => {
+    state.inlineDock = true;
+    if (hud && hud.dockEl) {
+      hud.dockEl.style.display = "flex";
     }
   };
 

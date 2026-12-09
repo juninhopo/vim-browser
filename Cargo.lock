@@ -3447,6 +3447,7 @@ dependencies = [
  "block2",
  "cpal",
  "image",
+ "libc",
  "objc2",
  "pulldown-cmark",
  "qrcode",
