@@ -853,6 +853,21 @@
     hud.hintsLayer.replaceChildren();
     hud.hintsLayer.appendChild(frag);
     hud.hintsLayer.style.display = "block";
+    // If the page has an open native Top-Layer popover or modal <dialog>, promote hud.host
+    // into the Top Layer while hints are visible so hint badges paint ABOVE it (e.g. Apple Developer menu).
+    try {
+      const hasTopLayer = Boolean(document.querySelector(":popover-open, dialog[open]"));
+      if (hasTopLayer && typeof hud.host.showPopover === "function") {
+        hud.host.setAttribute("popover", "manual");
+        hud.host.style.margin = "0";
+        hud.host.style.padding = "0";
+        hud.host.style.border = "none";
+        hud.host.style.background = "transparent";
+        hud.host.style.width = "100vw";
+        hud.host.style.height = "100vh";
+        hud.host.showPopover();
+      }
+    } catch (_) {}
 
     state.hints = { action, typed: "", items, startScrollY: window.scrollY };
     setMode(MODES.HINTS);
@@ -953,6 +968,12 @@
 
   function cancelHints(returnToNormal = true) {
     restoreWokenVideoControls();
+    if (hud && hud.host && hud.host.hasAttribute("popover")) {
+      try {
+        if (typeof hud.host.hidePopover === "function") hud.host.hidePopover();
+      } catch (_) {}
+      hud.host.removeAttribute("popover");
+    }
     const wasInspectPick = state.hints && state.hints.action === "inspect_pick";
     if (hud && hud.hintsLayer) {
       hud.hintsLayer.replaceChildren();
