@@ -37,14 +37,21 @@ pub enum AgentCommand {
     Status,
     Navigate {
         url: String,
+        #[serde(default)]
+        tab_id: Option<usize>,
     },
     NewTab {
         url: Option<String>,
+        #[serde(default)]
+        background: bool,
     },
     SwitchTab {
         index: usize,
     },
-    CloseTab,
+    CloseTab {
+        #[serde(default)]
+        tab_id: Option<usize>,
+    },
     Key {
         key: String,
         #[serde(default)]
@@ -55,11 +62,18 @@ pub enum AgentCommand {
         shift: bool,
         #[serde(default)]
         alt: bool,
+        #[serde(default)]
+        tab_id: Option<usize>,
     },
     Eval {
         js: String,
+        #[serde(default)]
+        tab_id: Option<usize>,
     },
-    Text,
+    Text {
+        #[serde(default)]
+        tab_id: Option<usize>,
+    },
     Screenshot,
 }
 
@@ -195,7 +209,11 @@ fn handle_connection(
         return;
     }
     let method = parts[0];
-    let path = parts[1].split('?').next().unwrap_or(parts[1]);
+    let raw_target = parts[1];
+    let (path, query) = match raw_target.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (raw_target, None),
+    };
 
     let mut content_length: usize = 0;
     let mut auth_ok = false;
@@ -236,7 +254,7 @@ fn handle_connection(
         return;
     }
 
-    let cmd = match parse_http_command(method, path, &body_bytes) {
+    let cmd = match parse_http_command(method, path, query, &body_bytes) {
         Ok(c) => c,
         Err(msg) => {
             write_http(&mut stream, AgentResponse::json_err(400, &msg));
@@ -263,16 +281,38 @@ fn handle_connection(
     write_http(&mut stream, resp);
 }
 
-fn parse_http_command(method: &str, path: &str, body: &[u8]) -> Result<AgentCommand, String> {
+fn parse_query_tab_id(query: Option<&str>) -> Option<usize> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "tab_id" {
+                return v.parse::<usize>().ok();
+            }
+        }
+    }
+    None
+}
+
+fn parse_http_command(
+    method: &str,
+    path: &str,
+    query: Option<&str>,
+    body: &[u8],
+) -> Result<AgentCommand, String> {
     let json_body: serde_json::Value = if body.is_empty() {
         serde_json::json!({})
     } else {
         serde_json::from_slice(body).map_err(|e| format!("invalid json body: {e}"))?
     };
+    let tab_id = json_body
+        .get("tab_id")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .or_else(|| parse_query_tab_id(query));
 
     match (method, path) {
         ("GET", "/status") | ("GET", "/") => Ok(AgentCommand::Status),
-        ("GET", "/text") => Ok(AgentCommand::Text),
+        ("GET", "/text") | ("POST", "/text") => Ok(AgentCommand::Text { tab_id }),
         ("GET", "/screenshot") => Ok(AgentCommand::Screenshot),
         ("POST", "/navigate") => {
             let url = json_body
@@ -280,14 +320,18 @@ fn parse_http_command(method: &str, path: &str, body: &[u8]) -> Result<AgentComm
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "missing 'url'".to_string())?
                 .to_string();
-            Ok(AgentCommand::Navigate { url })
+            Ok(AgentCommand::Navigate { url, tab_id })
         }
         ("POST", "/new_tab") => {
             let url = json_body
                 .get("url")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            Ok(AgentCommand::NewTab { url })
+            let background = json_body
+                .get("background")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(AgentCommand::NewTab { url, background })
         }
         ("POST", "/switch_tab") => {
             let index = json_body
@@ -296,7 +340,7 @@ fn parse_http_command(method: &str, path: &str, body: &[u8]) -> Result<AgentComm
                 .ok_or_else(|| "missing 'index'".to_string())? as usize;
             Ok(AgentCommand::SwitchTab { index })
         }
-        ("POST", "/close_tab") => Ok(AgentCommand::CloseTab),
+        ("POST", "/close_tab") => Ok(AgentCommand::CloseTab { tab_id }),
         ("POST", "/key") => {
             let key = json_body
                 .get("key")
@@ -309,6 +353,7 @@ fn parse_http_command(method: &str, path: &str, body: &[u8]) -> Result<AgentComm
                 meta: json_body.get("meta").and_then(|v| v.as_bool()).unwrap_or(false),
                 shift: json_body.get("shift").and_then(|v| v.as_bool()).unwrap_or(false),
                 alt: json_body.get("alt").and_then(|v| v.as_bool()).unwrap_or(false),
+                tab_id,
             })
         }
         ("POST", "/eval") => {
@@ -317,7 +362,7 @@ fn parse_http_command(method: &str, path: &str, body: &[u8]) -> Result<AgentComm
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "missing 'js'".to_string())?
                 .to_string();
-            Ok(AgentCommand::Eval { js })
+            Ok(AgentCommand::Eval { js, tab_id })
         }
         _ => Err(format!("unknown endpoint: {method} {path}")),
     }
@@ -352,17 +397,25 @@ mod tests {
     #[test]
     fn parses_agent_http_endpoints() {
         assert!(matches!(
-            parse_http_command("GET", "/status", b"").unwrap(),
+            parse_http_command("GET", "/status", None, b"").unwrap(),
             AgentCommand::Status
         ));
         assert!(matches!(
-            parse_http_command("POST", "/navigate", br#"{"url":"https://example.com"}"#).unwrap(),
-            AgentCommand::Navigate { url } if url == "https://example.com"
+            parse_http_command("GET", "/text", Some("tab_id=7"), b"").unwrap(),
+            AgentCommand::Text { tab_id: Some(7) }
         ));
         assert!(matches!(
-            parse_http_command("POST", "/key", br#"{"key":"j","ctrl":true}"#).unwrap(),
-            AgentCommand::Key { key, ctrl: true, .. } if key == "j"
+            parse_http_command("POST", "/new_tab", None, br#"{"url":"https://example.com","background":true}"#).unwrap(),
+            AgentCommand::NewTab { url: Some(u), background: true } if u == "https://example.com"
         ));
-        assert!(parse_http_command("POST", "/unknown", b"{}").is_err());
+        assert!(matches!(
+            parse_http_command("POST", "/navigate", None, br#"{"url":"https://example.com","tab_id":4}"#).unwrap(),
+            AgentCommand::Navigate { url, tab_id: Some(4) } if url == "https://example.com"
+        ));
+        assert!(matches!(
+            parse_http_command("POST", "/key", None, br#"{"key":"j","ctrl":true,"tab_id":3}"#).unwrap(),
+            AgentCommand::Key { key, ctrl: true, tab_id: Some(3), .. } if key == "j"
+        ));
+        assert!(parse_http_command("POST", "/unknown", None, b"{}").is_err());
     }
 }

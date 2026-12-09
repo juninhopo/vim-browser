@@ -2519,25 +2519,65 @@ impl TabManager {
         })
     }
 
-    pub fn agent_is_protected_tab(&self) -> bool {
-        self.active_tab()
+    pub fn create_tab_returning_id(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        url: &str,
+        activate: bool,
+    ) -> wry::Result<usize> {
+        let new_id = self.next_id;
+        self.create_tab_with_options(window, proxy, url, false, false, activate)?;
+        Ok(new_id)
+    }
+
+    pub fn close_tab_by_id(&mut self, window: &Window, tab_id: usize) -> bool {
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) {
+            self.close_tab_at(window, idx)
+        } else {
+            false
+        }
+    }
+
+    pub fn agent_tab(&self, tab_id: Option<usize>) -> Option<&Tab> {
+        match tab_id {
+            Some(id) => self.tabs.iter().find(|t| t.id == id),
+            None => self.active_tab(),
+        }
+    }
+
+    pub fn agent_is_protected_tab(&self, tab_id: Option<usize>) -> bool {
+        self.agent_tab(tab_id)
             .map(|t| t.is_otp || t.is_passwords || t.is_settings)
             .unwrap_or(false)
     }
 
+    pub fn agent_navigate(&self, tab_id: Option<usize>, url: &str) -> Result<usize, String> {
+        if self.agent_is_protected_tab(tab_id) {
+            return Err("blocked on protected vault/settings tab".to_string());
+        }
+        let Some(tab) = self.agent_tab(tab_id) else {
+            return Err("tab not found".to_string());
+        };
+        let id = tab.id;
+        tab.webview.load_url(url).map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
     pub fn agent_dispatch_key(
         &self,
+        tab_id: Option<usize>,
         key: &str,
         ctrl: bool,
         meta: bool,
         shift: bool,
         alt: bool,
     ) -> Result<(), String> {
-        if self.agent_is_protected_tab() {
+        if self.agent_is_protected_tab(tab_id) {
             return Err("blocked on protected vault/settings tab".to_string());
         }
-        let Some(wv) = self.active_webview() else {
-            return Err("no active tab".to_string());
+        let Some(tab) = self.agent_tab(tab_id) else {
+            return Err("tab not found".to_string());
         };
         let t_json = serde_json::to_string(&self.session_token).map_err(|e| e.to_string())?;
         let k_json = serde_json::to_string(key).map_err(|e| e.to_string())?;
@@ -2550,15 +2590,15 @@ impl TabManager {
         let script = format!(
             "window.__VIM_AGENT_KEY__ && window.__VIM_AGENT_KEY__({t_json}, {k_json}, {opts});"
         );
-        wv.evaluate_script(&script).map_err(|e| e.to_string())
+        tab.webview.evaluate_script(&script).map_err(|e| e.to_string())
     }
 
-    pub fn agent_eval(&self, req_id: u64, js: &str) -> Result<(), String> {
-        if self.agent_is_protected_tab() {
+    pub fn agent_eval(&self, tab_id: Option<usize>, req_id: u64, js: &str) -> Result<(), String> {
+        if self.agent_is_protected_tab(tab_id) {
             return Err("blocked on protected vault/settings tab".to_string());
         }
-        let Some(wv) = self.active_webview() else {
-            return Err("no active tab".to_string());
+        let Some(tab) = self.agent_tab(tab_id) else {
+            return Err("tab not found".to_string());
         };
         let t_json = serde_json::to_string(&self.session_token).map_err(|e| e.to_string())?;
         // Execute directly via WKWebView evaluate_script (exempt from page script-src / unsafe-eval CSP)
@@ -2566,7 +2606,7 @@ impl TabManager {
         let script = format!(
             "(async () => {{ try {{ const __r = await (async () => {{ {js} }})(); window.__VIM_AGENT_REPLY__ && window.__VIM_AGENT_REPLY__({t_json}, {req_id}, true, __r); }} catch (__e) {{ window.__VIM_AGENT_REPLY__ && window.__VIM_AGENT_REPLY__({t_json}, {req_id}, false, (__e && __e.message) || String(__e)); }} }})();"
         );
-        wv.evaluate_script(&script).map_err(|e| e.to_string())
+        tab.webview.evaluate_script(&script).map_err(|e| e.to_string())
     }
 
     pub fn capture_window_png(&self, window: &Window) -> Result<Vec<u8>, String> {

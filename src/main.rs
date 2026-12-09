@@ -855,28 +855,25 @@ fn main() -> wry::Result<()> {
                     AgentCommand::Status => {
                         let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
                     }
-                    AgentCommand::Navigate { url } => {
+                    AgentCommand::Navigate { url, tab_id } => {
                         let target = ipc::normalize_target_with_engine(
                             &url,
                             &store.data.config.search_engine,
                             &store.data.config.home_url,
                         );
-                        if let Some(wv) = tab_manager.active_webview() {
-                            match wv.load_url(&target) {
-                                Ok(_) => {
-                                    let _ = reply.send(AgentResponse::json_ok(
-                                        serde_json::json!({ "ok": true, "url": target }),
-                                    ));
-                                }
-                                Err(err) => {
-                                    let _ = reply.send(AgentResponse::json_err(500, &err.to_string()));
-                                }
+                        match tab_manager.agent_navigate(tab_id, &target) {
+                            Ok(id) => {
+                                let _ = reply.send(AgentResponse::json_ok(
+                                    serde_json::json!({ "ok": true, "tab_id": id, "url": target }),
+                                ));
                             }
-                        } else {
-                            let _ = reply.send(AgentResponse::json_err(500, "no active tab"));
+                            Err(err) => {
+                                let code = if err.contains("protected") { 403 } else { 404 };
+                                let _ = reply.send(AgentResponse::json_err(code, &err));
+                            }
                         }
                     }
-                    AgentCommand::NewTab { url } => {
+                    AgentCommand::NewTab { url, background } => {
                         let target = url
                             .map(|u| {
                                 ipc::normalize_target_with_engine(
@@ -886,11 +883,19 @@ fn main() -> wry::Result<()> {
                                 )
                             })
                             .unwrap_or_else(|| store.data.config.home_url.clone());
-                        match tab_manager.create_tab(&window, &proxy, &target, false) {
-                            Ok(_) => {
-                                let _ = reply.send(AgentResponse::json_ok(
-                                    tab_manager.agent_status_json(),
-                                ));
+                        match tab_manager.create_tab_returning_id(
+                            &window,
+                            &proxy,
+                            &target,
+                            !background,
+                        ) {
+                            Ok(new_id) => {
+                                let mut status = tab_manager.agent_status_json();
+                                if let Some(obj) = status.as_object_mut() {
+                                    obj.insert("tab_id".to_string(), serde_json::json!(new_id));
+                                    obj.insert("background".to_string(), serde_json::json!(background));
+                                }
+                                let _ = reply.send(AgentResponse::json_ok(status));
                             }
                             Err(err) => {
                                 let _ = reply.send(AgentResponse::json_err(500, &err.to_string()));
@@ -901,8 +906,12 @@ fn main() -> wry::Result<()> {
                         tab_manager.switch_to(&window, index);
                         let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
                     }
-                    AgentCommand::CloseTab => {
-                        tab_manager.close_active_tab(&window);
+                    AgentCommand::CloseTab { tab_id } => {
+                        if let Some(id) = tab_id {
+                            tab_manager.close_tab_by_id(&window, id);
+                        } else {
+                            tab_manager.close_active_tab(&window);
+                        }
                         let _ = reply.send(AgentResponse::json_ok(tab_manager.agent_status_json()));
                     }
                     AgentCommand::Key {
@@ -911,27 +920,30 @@ fn main() -> wry::Result<()> {
                         meta,
                         shift,
                         alt,
-                    } => match tab_manager.agent_dispatch_key(&key, ctrl, meta, shift, alt) {
+                        tab_id,
+                    } => match tab_manager.agent_dispatch_key(tab_id, &key, ctrl, meta, shift, alt) {
                         Ok(_) => {
                             let _ = reply.send(AgentResponse::json_ok(
-                                serde_json::json!({ "ok": true, "key": key }),
+                                serde_json::json!({ "ok": true, "key": key, "tab_id": tab_id }),
                             ));
                         }
                         Err(err) => {
                             let _ = reply.send(AgentResponse::json_err(403, &err));
                         }
                     },
-                    AgentCommand::Eval { js } => match tab_manager.agent_eval(req_id, &js) {
-                        Ok(_) => {
-                            pending_agent_evals.insert(req_id, reply);
+                    AgentCommand::Eval { js, tab_id } => {
+                        match tab_manager.agent_eval(tab_id, req_id, &js) {
+                            Ok(_) => {
+                                pending_agent_evals.insert(req_id, reply);
+                            }
+                            Err(err) => {
+                                let _ = reply.send(AgentResponse::json_err(403, &err));
+                            }
                         }
-                        Err(err) => {
-                            let _ = reply.send(AgentResponse::json_err(403, &err));
-                        }
-                    },
-                    AgentCommand::Text => {
+                    }
+                    AgentCommand::Text { tab_id } => {
                         let js = "return { title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 40000) };";
-                        match tab_manager.agent_eval(req_id, js) {
+                        match tab_manager.agent_eval(tab_id, req_id, js) {
                             Ok(_) => {
                                 pending_agent_evals.insert(req_id, reply);
                             }
