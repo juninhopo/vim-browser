@@ -19,6 +19,15 @@ pub struct OpCredentials {
     pub totp: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct OpEditItem {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct RawOpUrl {
     #[serde(default)]
@@ -222,6 +231,132 @@ pub fn create_login(
         title: clean_title.to_string(),
         username: clean_username.to_string(),
         password: final_password,
+        totp: None,
+    })
+}
+
+pub fn get_edit_item(item_id: &str) -> Result<OpEditItem, String> {
+    let op = find_op_binary()?;
+    let output = Command::new(&op)
+        .args(["item", "get", item_id, "--format", "json", "--reveal"])
+        .output()
+        .map_err(|e| format!("failed to run op: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "1Password item fetch failed".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let val: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("invalid op JSON: {e}"))?;
+
+    let title = val
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Login")
+        .to_string();
+    let url = val
+        .get("urls")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|u| u.get("href"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let mut username = String::new();
+    let mut password = String::new();
+
+    if let Some(fields) = val.get("fields").and_then(|v| v.as_array()) {
+        for f in fields {
+            let purpose = f.get("purpose").and_then(|v| v.as_str()).unwrap_or("");
+            let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let label = f
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let value = f.get("value").and_then(|v| v.as_str()).unwrap_or("");
+
+            if purpose == "USERNAME" || id == "username" || (username.is_empty() && (label == "username" || label == "email")) {
+                if !value.is_empty() {
+                    username = value.to_string();
+                }
+            } else if purpose == "PASSWORD" || id == "password" || (password.is_empty() && label == "password") {
+                if !value.is_empty() {
+                    password = value.to_string();
+                }
+            }
+        }
+    }
+
+    Ok(OpEditItem {
+        id: item_id.to_string(),
+        title,
+        url,
+        username,
+        password,
+    })
+}
+
+pub fn update_login(
+    item_id: &str,
+    title: &str,
+    url: &str,
+    username: &str,
+    password: &str,
+) -> Result<OpCredentials, String> {
+    let op = find_op_binary()?;
+    let clean_title = title.trim();
+    let clean_url = url.trim();
+    let clean_username = username.trim();
+
+    let mut args: Vec<String> = vec![
+        "item".to_string(),
+        "edit".to_string(),
+        item_id.to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+    ];
+    if !clean_title.is_empty() {
+        args.push("--title".to_string());
+        args.push(clean_title.to_string());
+    }
+    if !clean_url.is_empty() {
+        args.push("--url".to_string());
+        args.push(clean_url.to_string());
+    }
+    args.push(format!("username={clean_username}"));
+    if !password.is_empty() {
+        args.push(format!("password={password}"));
+    }
+
+    let output = Command::new(&op)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("failed to run op: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "1Password item update failed".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    Ok(OpCredentials {
+        title: if clean_title.is_empty() {
+            "Login".to_string()
+        } else {
+            clean_title.to_string()
+        },
+        username: clean_username.to_string(),
+        password: password.to_string(),
         totp: None,
     })
 }

@@ -958,7 +958,17 @@
     }
 
     const active = getDeepActiveElement();
+    const isInputVimMode =
+      state.mode === MODES.INPUT_NORMAL ||
+      state.mode === MODES.INPUT_VISUAL ||
+      state.mode === MODES.INPUT_VLINE;
     if (isEditable(active)) {
+      if (isInputVimMode) {
+        if (handleVimInputKey(e, active)) {
+          return;
+        }
+        return;
+      }
       if (!state.allowInsert) {
         if (typeof active.blur === "function") active.blur();
         setMode(MODES.NORMAL);
@@ -969,14 +979,16 @@
         if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          state.allowInsert = false;
-          if (typeof active.blur === "function") active.blur();
-          setMode(MODES.NORMAL);
+          // 1st Escape inside any editable input enters INPUT NORMAL (Vim motions/visual inside the input);
+          // 2nd Escape blurs back to Page NORMAL!
+          enterInputNormal(active);
         }
         return;
       }
-    } else if (state.mode === MODES.INSERT) {
+    } else if (state.mode === MODES.INSERT || isInputVimMode) {
       state.allowInsert = false;
+      vimInput.el = null;
+      vimInput.mode = "normal";
       setMode(MODES.NORMAL);
     }
 

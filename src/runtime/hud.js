@@ -27,6 +27,24 @@
           inset: 0;
           pointer-events: none;
         }
+        .find-ring {
+          position: fixed;
+          display: none;
+          pointer-events: none;
+          border: 2.5px solid #f97316;
+          background: rgba(249, 115, 22, 0.28);
+          border-radius: 4px;
+          box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.35), 0 0 18px rgba(249, 115, 22, 0.65);
+          z-index: 2147483640;
+          transition: top 70ms ease-out, left 70ms ease-out, width 70ms ease-out, height 70ms ease-out;
+        }
+        .find-ring.pulse {
+          animation: vim-find-pulse 0.45s ease-out;
+        }
+        @keyframes vim-find-pulse {
+          0% { transform: scale(1.35); box-shadow: 0 0 0 8px rgba(249, 115, 22, 0.55); }
+          100% { transform: scale(1); box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.35), 0 0 18px rgba(249, 115, 22, 0.65); }
+        }
         .hint-box {
           position: fixed;
           border: 2px solid rgba(56, 189, 248, 0.85);
@@ -952,6 +970,7 @@
       { class: "hud-root", id: "hudRoot" },
       h("div", { class: "load-bar", id: "loadBar" }, h("div", { class: "load-bar-fill" })),
       h("div", { class: "hints-layer", id: "hintsLayer" }),
+      h("div", { class: "find-ring", id: "findRing" }),
       h(
         "div",
         { class: "scroll-track", id: "scrollTrack" },
@@ -1154,7 +1173,7 @@
     // Belt-and-suspenders CSSOM display:none so hidden overlays can never leak even if CSP blocks <style>.
     // `.dock` stays hidden unless COMMAND (:) or FIND (/) is open because the native 28px statusbar WebView
     // permanently renders mode/URL/toast/scroll below the page viewport (zero overlap on any site!).
-    for (const hid of ["dock", "hintsLayer", "scrollTrack", "dlCard", "pickerWrap", "help", "voicePill", "cmdSuggest", "cmdWrap"]) {
+    for (const hid of ["dock", "hintsLayer", "findRing", "scrollTrack", "dlCard", "pickerWrap", "help", "voicePill", "cmdSuggest", "cmdWrap"]) {
       const el = shadow.getElementById(hid);
       if (el) el.style.display = "none";
     }
@@ -1673,6 +1692,7 @@
       rootEl: shadow.getElementById("hudRoot"),
       dockEl: shadow.getElementById("dock"),
       hintsLayer: shadow.getElementById("hintsLayer"),
+      findRing: shadow.getElementById("findRing"),
       tabStrip: shadow.getElementById("tabStrip"),
       tabCountEl: shadow.getElementById("tabCount"),
       modeEl: shadow.getElementById("mode"),
@@ -1813,6 +1833,17 @@
       if (hud && (target === hud.host || hud.host.contains(target))) return;
       state.allowInsert = true;
       state.lastClickAt = Date.now();
+      if (
+        isEditable(target) &&
+        (state.mode === MODES.INPUT_NORMAL ||
+          state.mode === MODES.INPUT_VISUAL ||
+          state.mode === MODES.INPUT_VLINE)
+      ) {
+        vimInput.mode = "normal";
+        vimInput.pendingOp = "";
+        vimInput.count = "";
+        setMode(MODES.INSERT);
+      }
       // Track the clicked scrollable pane (e.g. side menu, modal, main content) so j/k scrolls it.
       let cur = target;
       while (cur && cur !== document && cur !== document.documentElement) {
@@ -1831,13 +1862,22 @@
   window.__VIM_FORCE_NORMAL__ = () => {
     state.allowInsert = false;
     autoBlurCount = 0;
+    vimInput.el = null;
+    vimInput.mode = "normal";
+    vimInput.pendingOp = "";
+    vimInput.count = "";
     const active = getDeepActiveElement();
     if (isEditable(active) && typeof active.blur === "function") {
       try {
         active.blur();
       } catch (_) {}
     }
-    if (state.mode === MODES.INSERT) {
+    if (
+      state.mode === MODES.INSERT ||
+      state.mode === MODES.INPUT_NORMAL ||
+      state.mode === MODES.INPUT_VISUAL ||
+      state.mode === MODES.INPUT_VLINE
+    ) {
       setMode(MODES.NORMAL);
     }
   };
@@ -1905,9 +1945,19 @@
           return;
         }
         const active = getDeepActiveElement();
+        if (
+          isEditable(active) &&
+          (state.mode === MODES.INPUT_NORMAL ||
+            state.mode === MODES.INPUT_VISUAL ||
+            state.mode === MODES.INPUT_VLINE)
+        ) {
+          return;
+        }
         if (isEditable(active) && state.allowInsert) {
           setMode(MODES.INSERT);
         } else {
+          vimInput.el = null;
+          vimInput.mode = "normal";
           if (Date.now() - (state.lastClickAt || 0) > 250) {
             state.allowInsert = false;
           }

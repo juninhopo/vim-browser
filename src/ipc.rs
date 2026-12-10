@@ -72,6 +72,16 @@ pub enum IpcMessage {
         username: String,
         password: String,
     },
+    RequestOnePasswordEdit {
+        id: String,
+    },
+    UpdateOnePasswordLogin {
+        id: String,
+        title: String,
+        url: String,
+        username: String,
+        password: String,
+    },
     OpenPasswords,
     RequestPasswords,
     RequestPasswordsOverlay,
@@ -108,6 +118,11 @@ pub enum IpcMessage {
         issuer: String,
         account: String,
         secret: String,
+    },
+    UpdateOtp {
+        id: u64,
+        issuer: String,
+        account: String,
     },
     ImportOtp { input: String },
     RemoveOtp { id: u64 },

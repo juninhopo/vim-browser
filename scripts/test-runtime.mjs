@@ -16,6 +16,7 @@ const RUNTIME_FILES = [
   "src/runtime/visual.js",
   "src/runtime/hints.js",
   "src/runtime/video.js",
+  "src/runtime/vim_input.js",
   "src/runtime/keys.js",
   "src/runtime/hud.js",
 ];
@@ -325,6 +326,55 @@ async function run() {
       `Hostile Gmail keypress listener was 100% blocked (stole=${gmailBlocked.stoleCount}, prevented=${gmailBlocked.prevented})`
     );
     await press("Escape");
+
+    console.log("8. Testing Universal Vim Input Mode (INSERT -> Esc -> INPUT NORMAL -> dw / u / visual -> 2nd Esc -> NORMAL):");
+    await evalJs(`
+      const inp = document.createElement("input");
+      inp.id = "vimTestInput";
+      inp.type = "text";
+      inp.value = "hello world foo";
+      document.body.prepend(inp);
+      inp.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    `);
+    await sleep(60);
+    // 1st Esc -> INPUT NORMAL
+    await press("Escape");
+    await sleep(40);
+    // 0 -> start of line, w -> "world", dw -> delete "world "
+    await press("0");
+    await press("w");
+    await press("d");
+    await press("w");
+    await sleep(40);
+    const afterDw = await evalJs(`document.getElementById("vimTestInput").value`);
+    assert(afterDw === "hello foo", `Expected "hello foo" after 0 w dw, got ${JSON.stringify(afterDw)}`);
+    console.log("  PASS: 'Esc' + '0' + 'w' + 'dw' edited input cleanly:", JSON.stringify(afterDw));
+
+    // u -> undo back to "hello world foo"
+    await press("u");
+    await sleep(40);
+    const afterUndo = await evalJs(`document.getElementById("vimTestInput").value`);
+    assert(afterUndo === "hello world foo", `Expected "hello world foo" after undo, got ${JSON.stringify(afterUndo)}`);
+    console.log("  PASS: 'u' undo restored input cleanly:", JSON.stringify(afterUndo));
+
+    // 0 + v + e + d -> visual-select "hello" and delete it
+    await press("0");
+    await press("v");
+    await press("e");
+    await press("d");
+    await sleep(40);
+    const afterVis = await evalJs(`document.getElementById("vimTestInput").value`);
+    assert(afterVis === " world foo", `Expected " world foo" after 0 v e d, got ${JSON.stringify(afterVis)}`);
+    console.log("  PASS: 'v' + 'e' + 'd' INPUT VISUAL deleted selection cleanly:", JSON.stringify(afterVis));
+
+    // 2nd Esc -> blurs input back to Page NORMAL
+    await press("Escape");
+    await sleep(40);
+    const stillFocused = await evalJs(`document.activeElement && document.activeElement.id === "vimTestInput"`);
+    assert(!stillFocused, "2nd Escape should blur input back to Page NORMAL");
+    console.log("  PASS: 2nd Escape blurred input cleanly back to Page NORMAL");
 
     console.log("\nALL HEADLESS E2E RUNTIME TESTS PASSED!");
     ws.close();

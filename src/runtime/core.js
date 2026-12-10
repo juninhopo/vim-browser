@@ -5,6 +5,9 @@
   const MODES = {
     NORMAL: "NORMAL",
     INSERT: "INSERT",
+    INPUT_NORMAL: "INPUT NORMAL",
+    INPUT_VISUAL: "INPUT VISUAL",
+    INPUT_VLINE: "INPUT V-LINE",
     COMMAND: "COMMAND",
     HINTS: "HINTS",
     FIND: "FIND",
@@ -1025,6 +1028,10 @@
 
   window.__VIM_BROWSER_OP_FILL__ = (creds, autoSubmit) => {
     fillOnePasswordCredentials(creds, autoSubmit);
+  };
+
+  window.__VIM_BROWSER_OP_EDIT__ = (item) => {
+    openOpEditForm(item);
   };
 
   window.__VIM_BROWSER_PW_OVERLAY__ = (entries) => {

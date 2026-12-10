@@ -140,6 +140,21 @@ impl OtpVault {
         Ok(true)
     }
 
+    pub fn update(&mut self, id: u64, issuer: &str, account: &str) -> Result<bool, String> {
+        let Some(acc) = self.accounts.iter_mut().find(|a| a.id == id) else {
+            return Ok(false);
+        };
+        let clean_issuer = issuer.trim();
+        let clean_account = account.trim();
+        if clean_issuer.is_empty() && clean_account.is_empty() {
+            return Err("name or account cannot both be empty".to_string());
+        }
+        acc.issuer = clean_issuer.to_string();
+        acc.account = clean_account.to_string();
+        self.save()?;
+        Ok(true)
+    }
+
     pub fn remove(&mut self, id: u64) -> Result<bool, String> {
         if let Some(pos) = self.accounts.iter().position(|a| a.id == id) {
             let removed = self.accounts.remove(pos);

@@ -124,27 +124,82 @@
     refreshPickerVisible();
   }
 
+  function extractHostname(rawUrl) {
+    const s = String(rawUrl || "").trim();
+    if (!s) return "";
+    try {
+      const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+      return new URL(withScheme).hostname.toLowerCase().replace(/^www\./, "");
+    } catch (_) {
+      return s
+        .toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .replace(/^www\./, "")
+        .split(/[/?#:]/)[0];
+    }
+  }
+
+  function extractRegistrableDomain(hostname) {
+    const h = String(hostname || "").toLowerCase().replace(/^www\./, "");
+    if (!h) return "";
+    const parts = h.split(".").filter(Boolean);
+    if (parts.length <= 2) return h;
+    const tld = parts[parts.length - 1];
+    const sld = parts[parts.length - 2];
+    // Handle multi-part public suffixes (.com.br, .gov.br, .org.br, .co.uk, .com.au, etc.)
+    // so `app.example.com.br` resolves to `example.com.br` instead of `com.br`!
+    const multiPartSlds = new Set(["com", "co", "org", "net", "gov", "edu", "ac", "mil", "ind", "inf", "app", "dev"]);
+    if (tld.length === 2 && multiPartSlds.has(sld) && parts.length >= 3) {
+      return parts.slice(-3).join(".");
+    }
+    return parts.slice(-2).join(".");
+  }
+
+  function scoreCredentialMatch(pageHost, pageReg, pageBrand, pageUser, title, urls, username) {
+    let rank = 0;
+    const uList = Array.isArray(urls) ? urls : urls ? [urls] : [];
+    for (const u of uList) {
+      const itemHost = extractHostname(u);
+      if (!itemHost) continue;
+      const itemReg = extractRegistrableDomain(itemHost);
+      if (pageHost && itemHost === pageHost) {
+        rank = Math.max(rank, 4);
+      } else if (pageReg && itemReg && itemReg === pageReg) {
+        rank = Math.max(rank, 3);
+      } else if (pageBrand.length >= 4 && itemHost.includes(pageBrand)) {
+        rank = Math.max(rank, 2);
+      }
+    }
+    const t = String(title || "").toLowerCase();
+    if (rank === 0 && pageBrand.length >= 4 && t.includes(pageBrand)) {
+      rank = 1;
+    }
+    // Boost if the email/username already typed on the page matches this credential's username.
+    const pu = String(pageUser || "").trim().toLowerCase();
+    const iu = String(username || "").trim().toLowerCase();
+    if (pu && iu && (iu === pu || (rank >= 2 && iu.includes(pu)))) {
+      rank += 2;
+    }
+    return rank;
+  }
+
   function openSavedPasswordsOverlay(entries) {
     if (!hud) mountHud();
     toggleHelp(false);
     cancelHints(false);
 
     const host = (window.location.hostname || "").toLowerCase().replace(/^www\./, "");
-    const baseDomain = host.split(".").slice(-2).join(".");
+    const pageReg = extractRegistrableDomain(host);
+    const pageBrand = pageReg.split(".")[0] || "";
+    const pageUser = detectPageUsername();
     const items = (Array.isArray(entries) ? entries : []).map((e) => {
-      const title = (e.title || "").toLowerCase();
-      const url = (e.url || "").toLowerCase();
-      let rank = 0;
-      if (host && url.includes(host)) rank = 3;
-      else if (baseDomain && baseDomain.length > 3 && (url.includes(baseDomain) || title.includes(baseDomain.split(".")[0]))) {
-        rank = 2;
-      }
+      const rank = scoreCredentialMatch(host, pageReg, pageBrand, pageUser, e.title, e.url, e.username);
       return {
         kind: "saved_pw",
         id: e.id,
         title: e.title || e.url || "Login",
         username: e.username || "",
-        badge: rank >= 2 ? "MATCH" : "KEY",
+        badge: rank >= 3 ? "MATCH" : "KEY",
         url: e.username || e.url || "",
         rank,
       };
@@ -187,25 +242,18 @@
     cancelHints(false);
 
     const host = (window.location.hostname || "").toLowerCase().replace(/^www\./, "");
-    const baseDomain = host.split(".").slice(-2).join(".");
+    const pageReg = extractRegistrableDomain(host);
+    const pageBrand = pageReg.split(".")[0] || "";
+    const pageUser = detectPageUsername();
     const items = (Array.isArray(entries) ? entries : []).map((e) => {
-      const title = (e.title || "").toLowerCase();
       const urls = Array.isArray(e.urls) ? e.urls : [];
-      let rank = 0;
-      for (const u of urls) {
-        const ul = String(u || "").toLowerCase();
-        if (host && ul.includes(host)) rank = Math.max(rank, 3);
-        else if (baseDomain && baseDomain.length > 3 && ul.includes(baseDomain)) rank = Math.max(rank, 2);
-      }
-      if (rank === 0 && baseDomain && baseDomain.length > 3 && title.includes(baseDomain.split(".")[0])) {
-        rank = 1;
-      }
+      const rank = scoreCredentialMatch(host, pageReg, pageBrand, pageUser, e.title, urls, e.username);
       return {
         kind: "1password",
         id: e.id,
         title: e.title || "Login",
         username: e.username || "",
-        badge: rank >= 2 ? "MATCH" : "1P",
+        badge: rank >= 3 ? "MATCH" : "1P",
         url: e.username || (urls[0] || ""),
         rank,
       };
@@ -242,7 +290,7 @@
       searchScope: "all",
       searching: false,
       creating: false,
-      cursor: items.some((x) => x.kind === "1password" && x.rank >= 2) ? 2 : 0,
+      cursor: items.some((x) => x.kind === "1password" && x.rank >= 3) ? 2 : 0,
       pendingKey: "",
       pendingTimer: null,
     };
@@ -568,6 +616,7 @@
   function openOpCreateForm() {
     if (!hud || !state.picker || !hud.opCreateForm) return;
     state.picker.creating = true;
+    state.picker.editingOpId = null;
     state.picker.searching = false;
     const host = (window.location.hostname || "").replace(/^www\./, "");
     const prettyTitle = host
@@ -578,6 +627,7 @@
     const detectedUser = detectPageUsername();
     if (hud.opNewUser) hud.opNewUser.value = detectedUser;
     if (hud.opNewPass) hud.opNewPass.value = generateStrongPasswordClient(20);
+    if (hud.opSaveBtn) hud.opSaveBtn.textContent = "Save to 1Password & Fill";
     if (hud.pickerTitle) hud.pickerTitle.textContent = "1PASSWORD — NEW LOGIN (Enter save · Ctrl+G regen · Esc back)";
     if (hud.pickerCount) hud.pickerCount.textContent = "NEW";
     if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "none";
@@ -591,12 +641,66 @@
     }
   }
 
+  function openOpEditForm(item) {
+    if (!item) return;
+    ensureHud();
+    if (!hud || !hud.opCreateForm) return;
+    if (!state.picker || state.picker.kind !== "1password") {
+      state.picker = {
+        kind: "1password",
+        items: [],
+        visible: [],
+        folderPath: [],
+        query: "",
+        searchScope: "all",
+        searching: false,
+        creating: true,
+        editingOpId: item.id,
+        cursor: 0,
+        pendingKey: "",
+        pendingTimer: null,
+      };
+      hud.pickerWrap.classList.add("otp-side");
+      hud.pickerWrap.style.display = "flex";
+      setMode(MODES.PICKER);
+      try {
+        if (typeof hud.host.showPopover === "function") {
+          if (hud.host.matches(":popover-open")) hud.host.hidePopover();
+          hud.host.showPopover();
+        }
+      } catch (_) {}
+    } else {
+      state.picker.creating = true;
+      state.picker.editingOpId = item.id;
+      state.picker.searching = false;
+    }
+    if (hud.opNewTitle) hud.opNewTitle.value = item.title || "";
+    if (hud.opNewUrl) hud.opNewUrl.value = item.url || "";
+    if (hud.opNewUser) hud.opNewUser.value = item.username || "";
+    if (hud.opNewPass) hud.opNewPass.value = item.password || "";
+    if (hud.opSaveBtn) hud.opSaveBtn.textContent = "Save Changes to 1Password";
+    if (hud.pickerTitle) hud.pickerTitle.textContent = "1PASSWORD — EDIT LOGIN (Enter save · Ctrl+G gen pw · Esc back)";
+    if (hud.pickerCount) hud.pickerCount.textContent = "EDIT";
+    if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "none";
+    if (hud.pickerList) hud.pickerList.style.display = "none";
+    hud.opCreateForm.classList.add("open");
+    if (hud.opNewTitle) {
+      hud.opNewTitle.focus();
+      hud.opNewTitle.select();
+    }
+  }
+
   function closeOpCreateForm() {
     if (!hud || !state.picker) return;
     state.picker.creating = false;
+    state.picker.editingOpId = null;
     if (hud.opCreateForm) hud.opCreateForm.classList.remove("open");
     if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "";
     if (hud.pickerList) hud.pickerList.style.display = "";
+    if (state.picker.items.length === 0) {
+      closeLibraryPicker();
+      return;
+    }
     renderPicker();
   }
 
@@ -606,14 +710,26 @@
     const url = hud.opNewUrl ? hud.opNewUrl.value.trim() : "";
     const username = hud.opNewUser ? hud.opNewUser.value.trim() : "";
     const password = hud.opNewPass ? hud.opNewPass.value : "";
+    const editId = state.picker.editingOpId || null;
     closeLibraryPicker();
-    ipcSend({
-      type: "create_one_password_login",
-      title,
-      url,
-      username,
-      password,
-    });
+    if (editId) {
+      ipcSend({
+        type: "update_one_password_login",
+        id: editId,
+        title,
+        url,
+        username,
+        password,
+      });
+    } else {
+      ipcSend({
+        type: "create_one_password_login",
+        title,
+        url,
+        username,
+        password,
+      });
+    }
   }
 
   function closeLibraryPicker() {
@@ -977,6 +1093,14 @@
           closeLibraryPicker();
         }
         break;
+      case "e":
+        if (state.picker.kind === "1password") {
+          const item = state.picker.visible[state.picker.cursor];
+          if (item && item.kind === "1password" && item.id) {
+            ipcSend({ type: "request_one_password_edit", id: item.id });
+          }
+        }
+        break;
       case "n":
         if (state.picker.kind === "1password") {
           openOpCreateForm();
@@ -1020,7 +1144,7 @@
     } else if (state.picker.kind === "1password") {
       hud.pickerTitle.textContent = isSearch
         ? "1PASSWORD — SEARCH"
-        : "1PASSWORD (Enter fill · n new · p gen pw)";
+        : "1PASSWORD (Enter fill · e edit · n new · p gen)";
       hud.pickerPrefix.textContent = "/";
     } else if (state.picker.kind === "otp") {
       hud.pickerTitle.textContent = isSearch ? "2FA QUICK FILL — SEARCH" : "2FA QUICK FILL (Enter fill · Shift+Enter submit)";

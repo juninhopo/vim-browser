@@ -40,6 +40,8 @@ pub const RUNTIME_JS: &str = concat!(
     "\n",
     include_str!("runtime/video.js"),
     "\n",
+    include_str!("runtime/vim_input.js"),
+    "\n",
     include_str!("runtime/keys.js"),
     "\n",
     include_str!("runtime/hud.js"),
@@ -609,6 +611,8 @@ pub enum UserEvent {
         auto_submit: bool,
     },
     OpLoginCreated(Result<onepassword::OpCredentials, String>),
+    OpEditLoaded(Result<onepassword::OpEditItem, String>),
+    OpLoginUpdated(Result<onepassword::OpCredentials, String>),
     CheckExternalDrives,
     AdoptPopupTab,
     AgentRequest {
@@ -1159,6 +1163,28 @@ fn main() -> wry::Result<()> {
                     tab_manager.toast_active(&format!("1Password save error: {err}"), true);
                 }
             },
+            Event::UserEvent(UserEvent::OpEditLoaded(res)) => match res {
+                Ok(item) => {
+                    tab_manager.push_op_edit_to_active(&item);
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&format!("1Password load error: {err}"), true);
+                }
+            },
+            Event::UserEvent(UserEvent::OpLoginUpdated(res)) => match res {
+                Ok(creds) => {
+                    if !creds.password.is_empty() {
+                        let _ = ipc::copy_text(&creds.password);
+                    }
+                    tab_manager.toast_active(
+                        &format!("1Password: updated \"{}\"!", creds.title),
+                        false,
+                    );
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&format!("1Password update error: {err}"), true);
+                }
+            },
             Event::UserEvent(UserEvent::CheckExternalDrives) => {
                 let statuses = store.backup_paths_status();
                 let otp_lines = otp_vault
@@ -1203,10 +1229,13 @@ fn main() -> wry::Result<()> {
                     | IpcMessage::UpdateAudio { .. }
                     | IpcMessage::InspectorSnapshot { .. } => {}
                     IpcMessage::AddOtp { .. }
+                    | IpcMessage::UpdateOtp { .. }
                     | IpcMessage::ImportOtp { .. }
                     | IpcMessage::AddPassword { .. }
                     | IpcMessage::UpdatePassword { .. }
-                    | IpcMessage::ImportPasswords { .. } => {
+                    | IpcMessage::ImportPasswords { .. }
+                    | IpcMessage::CreateOnePasswordLogin { .. }
+                    | IpcMessage::UpdateOnePasswordLogin { .. } => {
                         // Never log OTP or password secrets to terminal or /tmp/vim-browser.log.
                         log_line(&format!("ipc tab={tab_id} msg=VaultWrite(redacted)"));
                     }
@@ -1409,6 +1438,29 @@ fn main() -> wry::Result<()> {
                     std::thread::spawn(move || {
                         let res = onepassword::create_login(&title, &url, &username, &password);
                         let _ = op_proxy.send_event(UserEvent::OpLoginCreated(res));
+                    });
+                }
+                IpcMessage::RequestOnePasswordEdit { id } => {
+                    tab_manager.toast_active("1Password: loading login to edit...", false);
+                    let op_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = onepassword::get_edit_item(&id);
+                        let _ = op_proxy.send_event(UserEvent::OpEditLoaded(res));
+                    });
+                }
+                IpcMessage::UpdateOnePasswordLogin {
+                    id,
+                    title,
+                    url,
+                    username,
+                    password,
+                } => {
+                    tab_manager.toast_active("1Password: updating login (Touch ID)...", false);
+                    let op_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res =
+                            onepassword::update_login(&id, &title, &url, &username, &password);
+                        let _ = op_proxy.send_event(UserEvent::OpLoginUpdated(res));
                     });
                 }
                 IpcMessage::OpenPasswords => {
@@ -1664,6 +1716,44 @@ fn main() -> wry::Result<()> {
                         &otp_vault,
                         &store.backup_paths_status(),
                         Some("Account with this secret already exists"),
+                        true,
+                    ),
+                    Err(err) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some(&err),
+                        true,
+                    ),
+                },
+                IpcMessage::UpdateOtp {
+                    id,
+                    issuer,
+                    account,
+                } => match otp_vault.update(id, &issuer, &account) {
+                    Ok(true) => {
+                        let otp_lines = otp_vault
+                            .accounts
+                            .iter()
+                            .map(|a| a.to_otpauth_uri())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let pw_csv = if pw_vault.entries.is_empty() {
+                            String::new()
+                        } else {
+                            pw_vault.to_csv()
+                        };
+                        let _ = store.backup_all_available(&otp_lines, &pw_csv);
+                        tab_manager.push_otp_if_open(
+                            &otp_vault,
+                            &store.backup_paths_status(),
+                            Some("Updated OTP account in macOS Keychain"),
+                            false,
+                        );
+                    }
+                    Ok(false) => tab_manager.push_otp_if_open(
+                        &otp_vault,
+                        &store.backup_paths_status(),
+                        Some("OTP account not found"),
                         true,
                     ),
                     Err(err) => tab_manager.push_otp_if_open(

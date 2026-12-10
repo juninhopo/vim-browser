@@ -2550,6 +2550,18 @@ impl TabManager {
         }
     }
 
+    pub fn push_op_edit_to_active(&self, item: &crate::onepassword::OpEditItem) {
+        let Some(wv) = self.active_webview() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(item) {
+            let script = format!(
+                "window.__VIM_BROWSER_OP_EDIT__ && window.__VIM_BROWSER_OP_EDIT__({json});"
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+    }
+
     pub fn push_otp_qr(&self, title: &str, uri: &str, svg: &str) {
         let Some(tab) = self.tabs.iter().find(|t| t.is_otp) else {
             return;

@@ -422,6 +422,7 @@
         <span><kbd>Y</kbd> copy URI</span>
         <span><kbd>a</kbd> add</span>
         <span><kbd>I</kbd> import</span>
+        <span><kbd>e</kbd> edit</span>
         <span><kbd>B</kbd> backup</span>
         <span><kbd>dd</kbd> del</span>
         <span><kbd>u</kbd> undo</span>
@@ -494,7 +495,7 @@
   <!-- Add Manual Modal -->
   <div class="modal-bg" id="addModal">
     <div class="modal">
-      <h2>ADD OTP ACCOUNT</h2>
+      <h2 id="addModalTitle">ADD OTP ACCOUNT</h2>
       <input class="field" id="addIssuer" type="text" placeholder="Service / Issuer (e.g. GitHub, AWS, Cloudflare)" />
       <input class="field" id="addAccount" type="text" placeholder="Account / Email (optional)" />
       <input class="field" id="addSecret" type="text" placeholder="Base32 Secret Key (e.g. JBSWY3DPEHPK3PXP)" />
@@ -529,6 +530,7 @@
       const importSubmitBtn = document.getElementById("importSubmitBtn");
 
       const addModal = document.getElementById("addModal");
+      const addModalTitle = document.getElementById("addModalTitle");
       const addIssuer = document.getElementById("addIssuer");
       const addAccount = document.getElementById("addAccount");
       const addSecret = document.getElementById("addSecret");
@@ -1040,11 +1042,29 @@
       function openAddModal() {
         closeModals();
         state.modal = "add";
+        state.editingId = null;
+        if (addModalTitle) addModalTitle.textContent = "ADD OTP ACCOUNT";
+        addSecret.style.display = "";
         addIssuer.value = "";
         addAccount.value = "";
         addSecret.value = "";
         addModal.classList.add("open");
         addIssuer.focus();
+      }
+
+      function openEditModal(acc) {
+        if (!acc) return;
+        closeModals();
+        state.modal = "add";
+        state.editingId = acc.id;
+        if (addModalTitle) addModalTitle.textContent = "EDIT OTP ACCOUNT";
+        addSecret.style.display = "none";
+        addIssuer.value = acc.issuer || "";
+        addAccount.value = acc.account || "";
+        addSecret.value = "";
+        addModal.classList.add("open");
+        addIssuer.focus();
+        addIssuer.select();
       }
 
       document.getElementById("addBtn").addEventListener("click", openAddModal);
@@ -1071,8 +1091,14 @@
         const issuer = addIssuer.value.trim();
         const account = addAccount.value.trim();
         const secret = addSecret.value.trim();
+        const editId = state.editingId;
+        state.editingId = null;
         closeModals();
-        if (secret) ipcSend({ type: "add_otp", issuer, account, secret });
+        if (editId !== null && editId !== undefined) {
+          ipcSend({ type: "update_otp", id: editId, issuer, account });
+        } else if (secret) {
+          ipcSend({ type: "add_otp", issuer, account, secret });
+        }
       });
 
       filterInput.addEventListener("focus", () => { state.searching = true; render(); });
@@ -1206,6 +1232,10 @@
           case "a":
             e.preventDefault();
             openAddModal();
+            break;
+          case "e":
+            e.preventDefault();
+            if (cur) openEditModal(cur);
             break;
           case "I":
             e.preventDefault();
