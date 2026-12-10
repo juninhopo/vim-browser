@@ -420,6 +420,83 @@
           font-family: inherit;
           font-weight: 600;
         }
+        .op-create-form {
+          display: none;
+          flex-direction: column;
+          gap: 10px;
+          padding: 14px;
+          background: #0d121d;
+        }
+        .op-create-form.open {
+          display: flex;
+        }
+        .op-field {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .op-field label {
+          font-size: 10px;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: #94a3b8;
+        }
+        .op-field input {
+          width: 100%;
+          box-sizing: border-box;
+          background: #141b2a;
+          border: 1px solid #263248;
+          border-radius: 6px;
+          padding: 7px 10px;
+          color: #e2e8f0;
+          font-family: inherit;
+          font-size: 12px;
+          outline: none;
+        }
+        .op-field input:focus {
+          border-color: #34d399;
+        }
+        .op-pw-row {
+          display: flex;
+          gap: 6px;
+        }
+        .op-pw-row input {
+          flex: 1;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .op-btn {
+          background: #1b2436;
+          border: 1px solid #2a3750;
+          border-radius: 6px;
+          color: #e2e8f0;
+          padding: 6px 10px;
+          font-family: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .op-btn:hover {
+          border-color: #34d399;
+          color: #34d399;
+        }
+        .op-btn-primary {
+          background: #10b981;
+          border-color: #10b981;
+          color: #061410;
+        }
+        .op-btn-primary:hover {
+          background: #34d399;
+          border-color: #34d399;
+          color: #061410;
+        }
+        .op-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+          margin-top: 4px;
+        }
         .tab-count {
           display: none;
           color: #34d399;
@@ -854,7 +931,7 @@
       ["gD / :net / :con", "Open Inspector (or directly Network/Console)"],
       ["gP / :pick", "Inspect any element via hints"],
       ["t / x / X / gp", "New / close / reopen / pin tab (p in sidebar)"],
-      ["J / K (gT/gt)", "Prev / next tab (in sidebar: reorder tabs)"],
+      ["J / K (gt/gT)", "Next (down) / prev (up) tab (in sidebar: reorder)"],
       ["/  n  N", "Find in page / next / prev match"],
       ["v / V", "Visual mode (h/j/k/l/w/b/$/0/o, y=copy)"],
       ["j / k / h / l / gs", "Scroll (count: 5j) · gs cycles scrollable panes (main/sidebar/modal)"],
@@ -921,6 +998,46 @@
             })
           ),
           h("div", { class: "picker-list", id: "pickerList" }),
+          h(
+            "div",
+            { class: "op-create-form", id: "opCreateForm" },
+            h(
+              "div",
+              { class: "op-field" },
+              h("label", { for: "opNewTitle" }, "Title"),
+              h("input", { id: "opNewTitle", type: "text", spellcheck: "false", autocomplete: "off", placeholder: "e.g. GitHub" })
+            ),
+            h(
+              "div",
+              { class: "op-field" },
+              h("label", { for: "opNewUrl" }, "Website URL"),
+              h("input", { id: "opNewUrl", type: "text", spellcheck: "false", autocomplete: "off", placeholder: "https://..." })
+            ),
+            h(
+              "div",
+              { class: "op-field" },
+              h("label", { for: "opNewUser" }, "Username / Email"),
+              h("input", { id: "opNewUser", type: "text", spellcheck: "false", autocomplete: "off", placeholder: "you@example.com" })
+            ),
+            h(
+              "div",
+              { class: "op-field" },
+              h("label", { for: "opNewPass" }, "Password"),
+              h(
+                "div",
+                { class: "op-pw-row" },
+                h("input", { id: "opNewPass", type: "text", spellcheck: "false", autocomplete: "off", placeholder: "Strong password" }),
+                h("button", { class: "op-btn", id: "opGenBtn", type: "button" }, "⚡ Generate"),
+                h("button", { class: "op-btn", id: "opCopyBtn", type: "button" }, "Copy")
+              )
+            ),
+            h(
+              "div",
+              { class: "op-actions" },
+              h("button", { class: "op-btn", id: "opCancelBtn", type: "button" }, "Cancel (Esc)"),
+              h("button", { class: "op-btn op-btn-primary", id: "opSaveBtn", type: "button" }, "Save to 1Password & Fill")
+            )
+          ),
           h(
             "div",
             { class: "picker-foot" },
@@ -1050,6 +1167,57 @@
     const pickerWrap = shadow.getElementById("pickerWrap");
     const pickerInputWrap = shadow.getElementById("pickerInputWrap");
     const pickerInput = shadow.getElementById("pickerInput");
+    const opCreateForm = shadow.getElementById("opCreateForm");
+    const opNewTitle = shadow.getElementById("opNewTitle");
+    const opNewUrl = shadow.getElementById("opNewUrl");
+    const opNewUser = shadow.getElementById("opNewUser");
+    const opNewPass = shadow.getElementById("opNewPass");
+    const opGenBtn = shadow.getElementById("opGenBtn");
+    const opCopyBtn = shadow.getElementById("opCopyBtn");
+    const opCancelBtn = shadow.getElementById("opCancelBtn");
+    const opSaveBtn = shadow.getElementById("opSaveBtn");
+
+    if (opGenBtn) {
+      opGenBtn.addEventListener("click", () => {
+        if (opNewPass) {
+          opNewPass.value = generateStrongPasswordClient(20);
+          opNewPass.focus();
+          opNewPass.select();
+        }
+      });
+    }
+    if (opCopyBtn) {
+      opCopyBtn.addEventListener("click", () => {
+        const val = opNewPass ? opNewPass.value : "";
+        if (val) {
+          ipcSend({ type: "copy_text", text: val });
+          showToast("Password copied to clipboard", false);
+        }
+      });
+    }
+    if (opCancelBtn) {
+      opCancelBtn.addEventListener("click", () => closeOpCreateForm());
+    }
+    if (opSaveBtn) {
+      opSaveBtn.addEventListener("click", () => submitOpCreateForm());
+    }
+    if (opCreateForm) {
+      opCreateForm.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeOpCreateForm();
+        } else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") {
+          e.preventDefault();
+          submitOpCreateForm();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
+          e.preventDefault();
+          if (opNewPass) {
+            opNewPass.value = generateStrongPasswordClient(20);
+          }
+        }
+      });
+    }
     pickerWrap.addEventListener("click", (e) => {
       if (e.target === pickerWrap) closeLibraryPicker();
     });
@@ -1535,6 +1703,15 @@
       pickerPrefix: shadow.getElementById("pickerPrefix"),
       pickerInput,
       pickerList: shadow.getElementById("pickerList"),
+      opCreateForm: shadow.getElementById("opCreateForm"),
+      opNewTitle: shadow.getElementById("opNewTitle"),
+      opNewUrl: shadow.getElementById("opNewUrl"),
+      opNewUser: shadow.getElementById("opNewUser"),
+      opNewPass: shadow.getElementById("opNewPass"),
+      opGenBtn: shadow.getElementById("opGenBtn"),
+      opCopyBtn: shadow.getElementById("opCopyBtn"),
+      opCancelBtn: shadow.getElementById("opCancelBtn"),
+      opSaveBtn: shadow.getElementById("opSaveBtn"),
       voicePill: shadow.getElementById("voicePill"),
       voiceBars: shadow.getElementById("voiceBars"),
       voiceTimer: shadow.getElementById("voiceTimer"),
@@ -1650,6 +1827,20 @@
   );
   let autoBlurWindowStart = 0;
   let autoBlurCount = 0;
+
+  window.__VIM_FORCE_NORMAL__ = () => {
+    state.allowInsert = false;
+    autoBlurCount = 0;
+    const active = getDeepActiveElement();
+    if (isEditable(active) && typeof active.blur === "function") {
+      try {
+        active.blur();
+      } catch (_) {}
+    }
+    if (state.mode === MODES.INSERT) {
+      setMode(MODES.NORMAL);
+    }
+  };
 
   window.addEventListener(
     "focusin",

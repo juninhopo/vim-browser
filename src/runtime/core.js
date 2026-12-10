@@ -261,7 +261,40 @@
     }
     const view = (el.ownerDocument && el.ownerDocument.defaultView) || window;
     const style = view.getComputedStyle(el);
-    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+    if (style.visibility === "hidden" || style.display === "none" || style.opacity === "0") {
+      return false;
+    }
+    // Reject elements completely clipped by a collapsed (height/width 0) or scrolled overflow ancestor
+    // (e.g. collapsed accordion dropdown menus with `height: 0; overflow: auto/hidden`).
+    let pos = style.position;
+    let cur = el.parentElement;
+    while (cur && cur !== el.ownerDocument.body && cur !== el.ownerDocument.documentElement) {
+      if (pos === "fixed") break;
+      const cs = view.getComputedStyle(cur);
+      if (cs.opacity === "0" || cs.visibility === "hidden") return false;
+      const clipY =
+        cs.overflowY === "hidden" ||
+        cs.overflowY === "clip" ||
+        cs.overflowY === "auto" ||
+        cs.overflowY === "scroll";
+      const clipX =
+        cs.overflowX === "hidden" ||
+        cs.overflowX === "clip" ||
+        cs.overflowX === "auto" ||
+        cs.overflowX === "scroll";
+      if (clipY || clipX) {
+        const cr = cur.getBoundingClientRect();
+        if (clipY && (cr.height < 1 || raw.bottom <= cr.top + 1 || raw.top >= cr.bottom - 1)) {
+          return false;
+        }
+        if (clipX && (cr.width < 1 || raw.right <= cr.left + 1 || raw.left >= cr.right - 1)) {
+          return false;
+        }
+      }
+      pos = cs.position;
+      cur = cur.parentElement;
+    }
+    return true;
   }
 
   let scrollProbeActive = false;

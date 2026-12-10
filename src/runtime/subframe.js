@@ -112,7 +112,11 @@
     const rects = [];
     const seen = new Set();
     try {
-      for (const el of document.querySelectorAll(selector)) {
+      const nodes = [...document.querySelectorAll(selector)];
+      for (const el of document.querySelectorAll("a:not([href])")) {
+        if (window.getComputedStyle(el).cursor === "pointer") nodes.push(el);
+      }
+      for (const el of nodes) {
         if (el.disabled) continue;
         const st = window.getComputedStyle(el);
         if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity) === 0) {

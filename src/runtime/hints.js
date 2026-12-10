@@ -34,6 +34,20 @@
         r = heading.getBoundingClientRect();
       }
     }
+    // Inline links/spans wrapped across a line break can start with a 0-width ghost line-box
+    // on the previous line, pulling getBoundingClientRect().top way above the actual text.
+    if (typeof el.getClientRects === "function") {
+      const rects = el.getClientRects();
+      if (rects.length > 1) {
+        for (let i = 0; i < rects.length; i++) {
+          const cr = rects[i];
+          if (cr.width >= 2 && cr.height >= 2) {
+            r = cr;
+            break;
+          }
+        }
+      }
+    }
     if (!off) return r;
     return {
       left: r.left + off.x,
@@ -82,10 +96,10 @@
       (el) => el.getAttribute && el.getAttribute("aria-disabled") !== "true"
     );
 
-    // Also include React/Next.js clickable table rows, list items, and cards that use
-    // synthetic onClick + `cursor: pointer` without semantic <a/button/role/tabindex>.
+    // Also include React/Next.js/Angular clickable table rows, list items, cards, and href-less <a> links
+    // that use synthetic onClick/(click) + `cursor: pointer` without semantic href/button/role/tabindex.
     const pointerRows = queryAllDeep(
-      'tbody tr, [role="row"], [role="listitem"], [data-slot="table-row"], li, article, label'
+      'a:not([href]), tbody tr, [role="row"], [role="listitem"], [data-slot="table-row"], li, article, label'
     );
     for (const el of pointerRows) {
       if (hud && (el === hud.host || hud.host.contains(el))) continue;
@@ -95,9 +109,9 @@
       }
     }
 
-    // Also include non-semantic clickable controls (e.g. <div/span style="cursor:pointer">)
+    // Also include non-semantic clickable controls (e.g. <div/span/p style="cursor:pointer">)
     // such as custom dropdown menus (Apple Developer account popover, cookie banners, modals).
-    const pointerLeaves = queryAllDeep("div, span");
+    const pointerLeaves = queryAllDeep("div, span, p");
     for (const el of pointerLeaves) {
       if (hud && (el === hud.host || hud.host.contains(el))) continue;
       if (el.children.length > 2) continue;

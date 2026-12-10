@@ -31,6 +31,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum AgentCommand {
@@ -42,7 +46,7 @@ pub enum AgentCommand {
     },
     NewTab {
         url: Option<String>,
-        #[serde(default)]
+        #[serde(default = "default_true")]
         background: bool,
     },
     SwitchTab {
@@ -327,10 +331,12 @@ fn parse_http_command(
                 .get("url")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+            // Agent-created tabs ALWAYS open in background by default so they never steal
+            // the user's active tab unless the caller explicitly sets "background": false.
             let background = json_body
                 .get("background")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+                .unwrap_or(true);
             Ok(AgentCommand::NewTab { url, background })
         }
         ("POST", "/switch_tab") => {
@@ -405,8 +411,12 @@ mod tests {
             AgentCommand::Text { tab_id: Some(7) }
         ));
         assert!(matches!(
-            parse_http_command("POST", "/new_tab", None, br#"{"url":"https://example.com","background":true}"#).unwrap(),
+            parse_http_command("POST", "/new_tab", None, br#"{"url":"https://example.com"}"#).unwrap(),
             AgentCommand::NewTab { url: Some(u), background: true } if u == "https://example.com"
+        ));
+        assert!(matches!(
+            parse_http_command("POST", "/new_tab", None, br#"{"url":"https://example.com","background":false}"#).unwrap(),
+            AgentCommand::NewTab { url: Some(u), background: false } if u == "https://example.com"
         ));
         assert!(matches!(
             parse_http_command("POST", "/navigate", None, br#"{"url":"https://example.com","tab_id":4}"#).unwrap(),

@@ -66,6 +66,12 @@ pub enum IpcMessage {
         #[serde(default)]
         auto_submit: bool,
     },
+    CreateOnePasswordLogin {
+        title: String,
+        url: String,
+        username: String,
+        password: String,
+    },
     OpenPasswords,
     RequestPasswords,
     RequestPasswordsOverlay,

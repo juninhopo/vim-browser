@@ -608,6 +608,7 @@ pub enum UserEvent {
         res: Result<onepassword::OpCredentials, String>,
         auto_submit: bool,
     },
+    OpLoginCreated(Result<onepassword::OpCredentials, String>),
     CheckExternalDrives,
     AdoptPopupTab,
     AgentRequest {
@@ -1145,6 +1146,19 @@ fn main() -> wry::Result<()> {
                     tab_manager.toast_active(&format!("1Password error: {err}"), true);
                 }
             },
+            Event::UserEvent(UserEvent::OpLoginCreated(res)) => match res {
+                Ok(creds) => {
+                    let _ = ipc::copy_text(&creds.password);
+                    tab_manager.push_op_fill_to_active(&creds, false);
+                    tab_manager.toast_active(
+                        &format!("1Password: saved \"{}\" · filled & copied!", creds.title),
+                        false,
+                    );
+                }
+                Err(err) => {
+                    tab_manager.toast_active(&format!("1Password save error: {err}"), true);
+                }
+            },
             Event::UserEvent(UserEvent::CheckExternalDrives) => {
                 let statuses = store.backup_paths_status();
                 let otp_lines = otp_vault
@@ -1382,6 +1396,19 @@ fn main() -> wry::Result<()> {
                             res,
                             auto_submit,
                         });
+                    });
+                }
+                IpcMessage::CreateOnePasswordLogin {
+                    title,
+                    url,
+                    username,
+                    password,
+                } => {
+                    tab_manager.toast_active("1Password: saving new login (Touch ID)...", false);
+                    let op_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = onepassword::create_login(&title, &url, &username, &password);
+                        let _ = op_proxy.send_event(UserEvent::OpLoginCreated(res));
                     });
                 }
                 IpcMessage::OpenPasswords => {

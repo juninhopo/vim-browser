@@ -567,13 +567,13 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        ipcSend({ type: "prev_tab" });
+        ipcSend({ type: "next_tab" });
         break;
       case "K":
         e.preventDefault();
         e.stopImmediatePropagation();
         resetBuffers();
-        ipcSend({ type: "next_tab" });
+        ipcSend({ type: "prev_tab" });
         break;
       case "/":
         e.preventDefault();

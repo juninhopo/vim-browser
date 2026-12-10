@@ -212,6 +212,27 @@
     });
     items.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
 
+    // Action rows right inside the 1Password drawer so users can create a new login
+    // or generate & fill a strong password without leaving the page.
+    items.unshift(
+      {
+        kind: "1password_new",
+        id: "__op_new__",
+        title: "New Login in 1Password",
+        badge: "+ NEW",
+        url: "Press n — create & autofill with strong password",
+        rank: 99,
+      },
+      {
+        kind: "1password_gen",
+        id: "__op_gen__",
+        title: "Generate Strong Password",
+        badge: "⚡ GEN",
+        url: "Press p — fill password fields & copy to clipboard",
+        rank: 98,
+      }
+    );
+
     state.picker = {
       kind: "1password",
       items,
@@ -220,14 +241,18 @@
       query: "",
       searchScope: "all",
       searching: false,
-      cursor: 0,
+      creating: false,
+      cursor: items.some((x) => x.kind === "1password" && x.rank >= 2) ? 2 : 0,
       pendingKey: "",
       pendingTimer: null,
     };
 
     hud.pickerWrap.classList.add("otp-side");
+    if (hud.opCreateForm) hud.opCreateForm.classList.remove("open");
+    if (hud.pickerList) hud.pickerList.style.display = "";
+    if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "";
     hud.pickerInput.value = "";
-    hud.pickerInput.placeholder = "/ filter 1Password logins · Enter fill · Shift+Enter login";
+    hud.pickerInput.placeholder = "/ filter 1Password · Enter fill · n new login · p generate pw";
     hud.pickerWrap.style.display = "flex";
     setMode(MODES.PICKER);
 
@@ -308,6 +333,10 @@
       state.allowInsert = true;
       pwInput.focus();
       setNativeInputValue(pwInput, creds.password);
+      // If this is a signup / change-password form with a second Confirm Password field, fill it too.
+      if (pwInputs.length === 2 && !pwInputs[1].value) {
+        setNativeInputValue(pwInputs[1], creds.password);
+      }
       filled.push("password");
     }
 
@@ -466,7 +495,131 @@
     showToast(`Filled 2FA code ${code} (also copied)`);
   }
 
+  function generateStrongPasswordClient(len = 20) {
+    const lower = "abcdefghijkmnopqrstuvwxyz";
+    const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const digits = "23456789";
+    const symbols = "!@#$%^&*()-_=+";
+    const all = lower + upper + digits + symbols;
+    const rand = (max) => {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      return buf[0] % max;
+    };
+    const chars = [
+      lower[rand(lower.length)],
+      upper[rand(upper.length)],
+      digits[rand(digits.length)],
+      symbols[rand(symbols.length)],
+    ];
+    for (let i = chars.length; i < len; i++) {
+      chars.push(all[rand(all.length)]);
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = rand(i + 1);
+      const tmp = chars[i];
+      chars[i] = chars[j];
+      chars[j] = tmp;
+    }
+    return chars.join("");
+  }
+
+  function detectPageUsername() {
+    const selectors = [
+      'input[autocomplete="username"]:not([disabled])',
+      'input[autocomplete="email"]:not([disabled])',
+      'input[type="email"]:not([disabled])',
+      'input[name*="email" i]:not([disabled])',
+      'input[name*="user" i]:not([disabled])',
+    ];
+    for (const sel of selectors) {
+      for (const el of queryAllDeep(sel)) {
+        if (isVisible(el) && el.value && el.value.trim()) {
+          return el.value.trim();
+        }
+      }
+    }
+    return "";
+  }
+
+  function fillGeneratedPasswordIntoPage() {
+    const pw = generateStrongPasswordClient(20);
+    ipcSend({ type: "copy_text", text: pw });
+    closeLibraryPicker();
+    const pwInputs = queryAllDeep('input[type="password"]:not([disabled])').filter((el) =>
+      isVisible(el)
+    );
+    if (pwInputs.length > 0) {
+      state.allowInsert = true;
+      pwInputs[0].focus();
+      for (const el of pwInputs.slice(0, 2)) {
+        setNativeInputValue(el, pw);
+      }
+      showToast(
+        pwInputs.length >= 2
+          ? "Strong password generated · filled both fields & copied!"
+          : "Strong password generated · filled & copied!"
+      );
+    } else {
+      showToast("Strong password generated & copied to clipboard!");
+    }
+  }
+
+  function openOpCreateForm() {
+    if (!hud || !state.picker || !hud.opCreateForm) return;
+    state.picker.creating = true;
+    state.picker.searching = false;
+    const host = (window.location.hostname || "").replace(/^www\./, "");
+    const prettyTitle = host
+      ? host.split(".")[0].replace(/^\w/, (c) => c.toUpperCase())
+      : document.title || "New Login";
+    if (hud.opNewTitle) hud.opNewTitle.value = prettyTitle;
+    if (hud.opNewUrl) hud.opNewUrl.value = window.location.origin + window.location.pathname;
+    const detectedUser = detectPageUsername();
+    if (hud.opNewUser) hud.opNewUser.value = detectedUser;
+    if (hud.opNewPass) hud.opNewPass.value = generateStrongPasswordClient(20);
+    if (hud.pickerTitle) hud.pickerTitle.textContent = "1PASSWORD — NEW LOGIN (Enter save · Ctrl+G regen · Esc back)";
+    if (hud.pickerCount) hud.pickerCount.textContent = "NEW";
+    if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "none";
+    if (hud.pickerList) hud.pickerList.style.display = "none";
+    hud.opCreateForm.classList.add("open");
+    if (!detectedUser && hud.opNewUser) {
+      hud.opNewUser.focus();
+    } else if (hud.opNewTitle) {
+      hud.opNewTitle.focus();
+      hud.opNewTitle.select();
+    }
+  }
+
+  function closeOpCreateForm() {
+    if (!hud || !state.picker) return;
+    state.picker.creating = false;
+    if (hud.opCreateForm) hud.opCreateForm.classList.remove("open");
+    if (hud.pickerInputWrap) hud.pickerInputWrap.style.display = "";
+    if (hud.pickerList) hud.pickerList.style.display = "";
+    renderPicker();
+  }
+
+  function submitOpCreateForm() {
+    if (!hud || !state.picker || !state.picker.creating) return;
+    const title = hud.opNewTitle ? hud.opNewTitle.value.trim() : "";
+    const url = hud.opNewUrl ? hud.opNewUrl.value.trim() : "";
+    const username = hud.opNewUser ? hud.opNewUser.value.trim() : "";
+    const password = hud.opNewPass ? hud.opNewPass.value : "";
+    closeLibraryPicker();
+    ipcSend({
+      type: "create_one_password_login",
+      title,
+      url,
+      username,
+      password,
+    });
+  }
+
   function closeLibraryPicker() {
+    if (hud && hud.opCreateForm) hud.opCreateForm.classList.remove("open");
+    if (hud && hud.pickerInputWrap) hud.pickerInputWrap.style.display = "";
+    if (hud && hud.pickerList) hud.pickerList.style.display = "";
     if (!hud) return;
     if (state.picker && state.picker.pendingTimer) {
       clearTimeout(state.picker.pendingTimer);
@@ -596,6 +749,16 @@
       return;
     }
 
+    if (item.kind === "1password_new") {
+      openOpCreateForm();
+      return;
+    }
+
+    if (item.kind === "1password_gen") {
+      fillGeneratedPasswordIntoPage();
+      return;
+    }
+
     if (item.kind === "1password") {
       closeLibraryPicker();
       ipcSend({ type: "fill_one_password", id: item.id, auto_submit: Boolean(newTab) });
@@ -669,6 +832,15 @@
 
   function handlePickerKey(e) {
     if (!state.picker) return;
+    if (state.picker.creating) {
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeOpCreateForm();
+      }
+      return;
+    }
     if (state.picker.searching) return;
 
     if (state.picker.confirmDelete) {
@@ -805,6 +977,16 @@
           closeLibraryPicker();
         }
         break;
+      case "n":
+        if (state.picker.kind === "1password") {
+          openOpCreateForm();
+        }
+        break;
+      case "p":
+        if (state.picker.kind === "1password" || state.picker.kind === "saved_pw") {
+          fillGeneratedPasswordIntoPage();
+        }
+        break;
       case "q":
         closeLibraryPicker();
         break;
@@ -838,7 +1020,7 @@
     } else if (state.picker.kind === "1password") {
       hud.pickerTitle.textContent = isSearch
         ? "1PASSWORD — SEARCH"
-        : "1PASSWORD (Enter fill · Shift+Enter login)";
+        : "1PASSWORD (Enter fill · n new · p gen pw)";
       hud.pickerPrefix.textContent = "/";
     } else if (state.picker.kind === "otp") {
       hud.pickerTitle.textContent = isSearch ? "2FA QUICK FILL — SEARCH" : "2FA QUICK FILL (Enter fill · Shift+Enter submit)";
@@ -881,7 +1063,14 @@
       if (item.kind === "folder") {
         badge.className = "picker-badge picker-badge-folder";
         badge.textContent = "▸ DIR";
-      } else if (item.kind === "quickmark" || item.kind === "otp" || item.kind === "1password" || item.kind === "saved_pw") {
+      } else if (
+        item.kind === "quickmark" ||
+        item.kind === "otp" ||
+        item.kind === "1password" ||
+        item.kind === "1password_new" ||
+        item.kind === "1password_gen" ||
+        item.kind === "saved_pw"
+      ) {
         badge.className = "picker-badge picker-badge-qm";
         badge.textContent = item.badge || "";
       } else if (item.kind === "history") {

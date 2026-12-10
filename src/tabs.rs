@@ -91,6 +91,229 @@ fn enable_webview_fullscreen(webview: &WebView) {
 #[cfg(not(target_os = "macos"))]
 fn enable_webview_fullscreen(_webview: &WebView) {}
 
+/// Installs native macOS `NSAlert` handlers for `window.alert()`, `window.confirm()`, and
+/// `window.prompt()` on `wry`'s `WryWebViewUIDelegate` class (once per process), then
+/// refreshes the webview's `UIDelegate` so WebKit sees the newly added selectors.
+#[cfg(target_os = "macos")]
+fn enable_js_dialogs(webview: &WebView) {
+    use block2::Block;
+    use objc2::ffi::{class_addMethod, object_getClass};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{Encode, Encoding, class, msg_send, sel};
+    use std::ffi::CStr;
+    use std::sync::Once;
+    use wry::WebViewExtMacOS;
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    unsafe impl Encode for CGPoint {
+        const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    unsafe impl Encode for CGSize {
+        const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+    unsafe impl Encode for CGRect {
+        const ENCODING: Encoding = Encoding::Struct("CGRect", &[CGPoint::ENCODING, CGSize::ENCODING]);
+    }
+
+    static REGISTER_JS_DIALOGS: Once = Once::new();
+
+    unsafe fn make_ns_string(s: &str) -> *mut AnyObject {
+        let c = std::ffi::CString::new(s).unwrap_or_default();
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
+    }
+
+    unsafe fn frame_host_title(frame: *mut AnyObject) -> *mut AnyObject {
+        unsafe {
+            if !frame.is_null() {
+                let req: *mut AnyObject = msg_send![frame, request];
+                if !req.is_null() {
+                    let url: *mut AnyObject = msg_send![req, URL];
+                    if !url.is_null() {
+                        let host: *mut AnyObject = msg_send![url, host];
+                        if !host.is_null() {
+                            return host;
+                        }
+                    }
+                }
+            }
+            make_ns_string("VimBrowser")
+        }
+    }
+
+    extern "C" fn js_alert_panel(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _wv: *mut AnyObject,
+        message: *mut AnyObject,
+        frame: *mut AnyObject,
+        completion: *const Block<dyn Fn()>,
+    ) {
+        unsafe {
+            let alert: *mut AnyObject = msg_send![class!(NSAlert), alloc];
+            let alert: *mut AnyObject = msg_send![alert, init];
+            let title = frame_host_title(frame);
+            let _: () = msg_send![alert, setMessageText: title];
+            if !message.is_null() {
+                let _: () = msg_send![alert, setInformativeText: message];
+            }
+            let ok_str = make_ns_string("OK");
+            let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: ok_str];
+            let _: isize = msg_send![alert, runModal];
+            let _: () = msg_send![alert, release];
+            if !completion.is_null() {
+                (*completion).call(());
+            }
+        }
+    }
+
+    extern "C" fn js_confirm_panel(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _wv: *mut AnyObject,
+        message: *mut AnyObject,
+        frame: *mut AnyObject,
+        completion: *const Block<dyn Fn(Bool)>,
+    ) {
+        unsafe {
+            let alert: *mut AnyObject = msg_send![class!(NSAlert), alloc];
+            let alert: *mut AnyObject = msg_send![alert, init];
+            let title = frame_host_title(frame);
+            let _: () = msg_send![alert, setMessageText: title];
+            if !message.is_null() {
+                let _: () = msg_send![alert, setInformativeText: message];
+            }
+            let ok_str = make_ns_string("OK");
+            let cancel_str = make_ns_string("Cancel");
+            let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: ok_str];
+            let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: cancel_str];
+            // NSAlertFirstButtonReturn == 1000
+            let resp: isize = msg_send![alert, runModal];
+            let _: () = msg_send![alert, release];
+            if !completion.is_null() {
+                (*completion).call((Bool::new(resp == 1000),));
+            }
+        }
+    }
+
+    extern "C" fn js_prompt_panel(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _wv: *mut AnyObject,
+        prompt: *mut AnyObject,
+        default_text: *mut AnyObject,
+        frame: *mut AnyObject,
+        completion: *const Block<dyn Fn(*mut AnyObject)>,
+    ) {
+        unsafe {
+            let alert: *mut AnyObject = msg_send![class!(NSAlert), alloc];
+            let alert: *mut AnyObject = msg_send![alert, init];
+            let title = frame_host_title(frame);
+            let _: () = msg_send![alert, setMessageText: title];
+            if !prompt.is_null() {
+                let _: () = msg_send![alert, setInformativeText: prompt];
+            }
+            let ok_str = make_ns_string("OK");
+            let cancel_str = make_ns_string("Cancel");
+            let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: ok_str];
+            let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: cancel_str];
+
+            let rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize { width: 300.0, height: 24.0 },
+            };
+            let field: *mut AnyObject = msg_send![class!(NSTextField), alloc];
+            let field: *mut AnyObject = msg_send![field, initWithFrame: rect];
+            if !default_text.is_null() {
+                let _: () = msg_send![field, setStringValue: default_text];
+            }
+            let _: () = msg_send![alert, setAccessoryView: field];
+            let alert_win: *mut AnyObject = msg_send![alert, window];
+            if !alert_win.is_null() {
+                let _: () = msg_send![alert_win, setInitialFirstResponder: field];
+            }
+
+            let resp: isize = msg_send![alert, runModal];
+            let result: *mut AnyObject = if resp == 1000 {
+                msg_send![field, stringValue]
+            } else {
+                std::ptr::null_mut()
+            };
+            let _: () = msg_send![field, release];
+            let _: () = msg_send![alert, release];
+            if !completion.is_null() {
+                (*completion).call((result,));
+            }
+        }
+    }
+
+    let wk = webview.webview();
+    unsafe {
+        let ui_delegate: *mut AnyObject = msg_send![&*wk, UIDelegate];
+        if ui_delegate.is_null() {
+            return;
+        }
+        let mut added_now = false;
+        REGISTER_JS_DIALOGS.call_once(|| {
+            let cls: *mut AnyClass = object_getClass(ui_delegate as *const AnyObject) as *mut AnyClass;
+            if cls.is_null() {
+                return;
+            }
+            let enc4 = CStr::from_bytes_with_nul_unchecked(b"v@:@@@@\0").as_ptr();
+            let enc5 = CStr::from_bytes_with_nul_unchecked(b"v@:@@@@@\0").as_ptr();
+
+            let alert_imp: Imp = std::mem::transmute(js_alert_panel as *const ());
+            let confirm_imp: Imp = std::mem::transmute(js_confirm_panel as *const ());
+            let prompt_imp: Imp = std::mem::transmute(js_prompt_panel as *const ());
+
+            let _ = class_addMethod(
+                cls,
+                sel!(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:),
+                alert_imp,
+                enc4,
+            );
+            let _ = class_addMethod(
+                cls,
+                sel!(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:),
+                confirm_imp,
+                enc4,
+            );
+            let _ = class_addMethod(
+                cls,
+                sel!(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:),
+                prompt_imp,
+                enc5,
+            );
+            added_now = true;
+        });
+        // WKWebView caches which optional WKUIDelegate selectors the delegate responds to when
+        // setUIDelegate: is called. Re-assigning refreshes WebKit's cached flags immediately.
+        if added_now {
+            let _: () = msg_send![&*wk, setUIDelegate: std::ptr::null_mut::<AnyObject>()];
+            let _: () = msg_send![&*wk, setUIDelegate: ui_delegate];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn enable_js_dialogs(_webview: &WebView) {}
+
 #[cfg(target_os = "macos")]
 fn teardown_webview(webview: &WebView) {
     use objc2::runtime::AnyObject;
@@ -625,6 +848,7 @@ impl TabManager {
             .build_as_child(window)?;
         round_webview_corners(&webview, WEBVIEW_CORNER_RADIUS);
         enable_webview_fullscreen(&webview);
+        enable_js_dialogs(&webview);
         crate::adblock::sync_webview_adblock(&webview, self.adblock_enabled);
 
         if activate {
@@ -830,6 +1054,9 @@ impl TabManager {
             return;
         }
         if let Some(prev) = self.tabs.get(self.active) {
+            let _ = prev.webview.evaluate_script(
+                "window.__VIM_FORCE_NORMAL__ && window.__VIM_FORCE_NORMAL__();",
+            );
             let _ = prev.webview.set_visible(false);
             if self.inspector_open {
                 let _ = prev.webview.evaluate_script(
@@ -843,6 +1070,9 @@ impl TabManager {
             if !self.sidebar_focused && !self.inspector_focused {
                 let _ = next.webview.focus();
             }
+            let _ = next.webview.evaluate_script(
+                "window.__VIM_FORCE_NORMAL__ && window.__VIM_FORCE_NORMAL__();",
+            );
         }
         self.sync_window_title(window);
         self.broadcast_tabs();

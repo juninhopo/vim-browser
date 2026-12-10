@@ -1370,11 +1370,11 @@
             break;
           case "J":
             e.preventDefault();
-            ipcSend({ type: "prev_tab" });
+            ipcSend({ type: "next_tab" });
             break;
           case "K":
             e.preventDefault();
-            ipcSend({ type: "next_tab" });
+            ipcSend({ type: "prev_tab" });
             break;
         }
       });
