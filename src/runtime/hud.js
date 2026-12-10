@@ -5,8 +5,9 @@
     if (!document.documentElement) return;
 
     const host = document.createElement("vim-browser-hud");
+    const counterZoom = state.pageZoom && state.pageZoom !== 1 ? ` zoom: ${1 / state.pageZoom};` : "";
     host.style.cssText =
-      "all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;";
+      `all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;${counterZoom}`;
     const shadow = host.attachShadow({ mode: "closed" });
 
     const hudCss = `
@@ -1808,18 +1809,21 @@
   );
   window.addEventListener(
     "scroll",
-    () => {
+    (e) => {
       if (scrollProbeActive) return;
-      if (
-        state.mode === MODES.HINTS &&
-        state.hints &&
-        Math.abs(window.scrollY - (state.hints.startScrollY || 0)) > 4
-      ) {
-        cancelHints(true);
+      if (state.mode === MODES.HINTS && state.hints) {
+        const isWinScroll = e.target === document || e.target === document.documentElement || e.target === document.body;
+        const settled = Date.now() - (state.hints.openedAt || 0) > 120;
+        if (
+          Math.abs(window.scrollY - (state.hints.startScrollY || 0)) > 4 ||
+          (!isWinScroll && settled)
+        ) {
+          cancelHints(true);
+        }
       }
       updateScrollIndicator();
     },
-    { passive: true }
+    true
   );
   window.addEventListener("resize", () => {
     if (state.mode === MODES.HINTS) cancelHints(true);
@@ -1845,9 +1849,15 @@
         setMode(MODES.INSERT);
       }
       // Track the clicked scrollable pane (e.g. side menu, modal, main content) so j/k scrolls it.
+      // Never lock activeScrollEl to a <textarea>/<input> or tiny box.
       let cur = target;
       while (cur && cur !== document && cur !== document.documentElement) {
-        if (cur.nodeType === 1 && isElementScrollable(cur, "y")) {
+        if (
+          cur.nodeType === 1 &&
+          cur.tagName !== "TEXTAREA" &&
+          cur.tagName !== "INPUT" &&
+          isElementScrollable(cur, "y")
+        ) {
           state.activeScrollEl = cur;
           break;
         }
@@ -1858,6 +1868,17 @@
   );
   let autoBlurWindowStart = 0;
   let autoBlurCount = 0;
+
+  window.__VIM_SET_ZOOM__ = (z) => {
+    const val = typeof z === "number" && Number.isFinite(z) && z > 0.2 ? z : 1.0;
+    state.pageZoom = val;
+    if (document.documentElement) {
+      document.documentElement.style.zoom = Math.abs(val - 1.0) < 0.001 ? "" : String(val);
+    }
+    if (hud && hud.host) {
+      hud.host.style.zoom = Math.abs(val - 1.0) < 0.001 ? "" : String(1 / val);
+    }
+  };
 
   window.__VIM_FORCE_NORMAL__ = () => {
     state.allowInsert = false;

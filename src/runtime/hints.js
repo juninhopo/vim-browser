@@ -856,8 +856,8 @@
 
       const badgeEl = document.createElement("div");
       badgeEl.className = isImageAction ? "hint-badge hint-badge-img" : "hint-badge";
-      badgeEl.style.left = `${Math.max(2, Math.min(window.innerWidth - 36, rect.left))}px`;
-      badgeEl.style.top = `${Math.max(2, Math.min(window.innerHeight - 48, rect.top))}px`;
+      badgeEl.style.left = `${Math.max(2, Math.min(window.innerWidth - 28, rect.left))}px`;
+      badgeEl.style.top = `${Math.max(2, Math.min(window.innerHeight - 20, rect.top))}px`;
       badgeEl.textContent = code.toUpperCase();
       frag.appendChild(badgeEl);
 
@@ -883,7 +883,7 @@
       }
     } catch (_) {}
 
-    state.hints = { action, typed: "", items, startScrollY: window.scrollY };
+    state.hints = { action, typed: "", items, startScrollY: window.scrollY, openedAt: Date.now() };
     setMode(MODES.HINTS);
   }
 

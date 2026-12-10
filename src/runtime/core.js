@@ -255,10 +255,10 @@
       : raw;
     if (rect.width < minSize || rect.height < minSize) return false;
     if (
-      rect.bottom <= 0 ||
-      rect.right <= 0 ||
-      rect.top >= window.innerHeight ||
-      rect.left >= window.innerWidth
+      rect.bottom <= 4 ||
+      rect.right <= 4 ||
+      rect.top >= window.innerHeight - 4 ||
+      rect.left >= window.innerWidth - 4
     ) {
       return false;
     }
@@ -539,8 +539,22 @@
 
   function scrollByDelta(dx, dy) {
     const axis = dy !== 0 ? "y" : "x";
-    const target = findScrollTarget(axis);
-    const isRoot = !target || target === document.scrollingElement;
+    let target = findScrollTarget(axis);
+    let isRoot = !target || target === document.scrollingElement;
+
+    // Scroll-chaining: if an inner pane (e.g. GitHub checks box) is already at its top/bottom
+    // scroll limit in the requested direction, seamlessly fall back to scrolling the main page!
+    if (!isRoot && target && isRootScrollable(axis)) {
+      const atBottomY = dy > 0 && target.scrollTop + target.clientHeight >= target.scrollHeight - 2;
+      const atTopY = dy < 0 && target.scrollTop <= 1;
+      const atRightX = dx > 0 && target.scrollLeft + target.clientWidth >= target.scrollWidth - 2;
+      const atLeftX = dx < 0 && target.scrollLeft <= 1;
+      if (atBottomY || atTopY || atRightX || atLeftX) {
+        target = document.scrollingElement || document.documentElement || document.body;
+        isRoot = true;
+      }
+    }
+
     const targetCanScroll = isRoot
       ? isRootScrollable(axis)
       : isElementScrollable(target, axis);

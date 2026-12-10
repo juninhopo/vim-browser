@@ -916,7 +916,11 @@ impl TabManager {
                 let _ = prev.webview.set_visible(false);
             }
             let _ = webview.set_bounds(bounds);
-            let _ = webview.zoom(self.ui_zoom);
+            let _ = webview.zoom(1.0);
+        let z = self.ui_zoom;
+        let _ = webview.evaluate_script(&format!(
+            "window.__VIM_SET_ZOOM__ && window.__VIM_SET_ZOOM__({z});"
+        ));
             self.apply_theme_to_webview(&webview);
             let _ = webview.set_visible(true);
             let _ = webview.focus();
@@ -1540,6 +1544,22 @@ impl TabManager {
         }
     }
 
+    fn is_internal_tab(tab: &Tab) -> bool {
+        tab.is_dashboard || tab.is_settings || tab.is_downloads || tab.is_otp || tab.is_passwords
+    }
+
+    fn apply_tab_zoom(tab: &Tab, z: f64) {
+        if Self::is_internal_tab(tab) {
+            let _ = tab.webview.zoom(z);
+        } else {
+            // Keep WKWebView.pageZoom at 1.0 on web pages to avoid macOS WebKit's GPU-compositor
+            // scroll/hit-test desync bug when pageZoom != 1.0, and apply CSS zoom instead.
+            let _ = tab.webview.zoom(1.0);
+            let script = format!("window.__VIM_SET_ZOOM__ && window.__VIM_SET_ZOOM__({z});");
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
     pub fn handle_ready(&mut self, tab_id: usize) {
         if tab_id == SIDEBAR_TAB_ID {
             let _ = self.sidebar.zoom(self.ui_zoom);
@@ -1558,7 +1578,7 @@ impl TabManager {
         }
 
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
-            let _ = tab.webview.zoom(self.ui_zoom);
+            Self::apply_tab_zoom(tab, self.ui_zoom);
             self.apply_theme_to_webview(&tab.webview);
         }
 
@@ -1624,8 +1644,8 @@ impl TabManager {
             let z = self
                 .tabs
                 .get(self.active)
-                .map(|t| t.zoom)
-                .unwrap_or(self.ui_zoom);
+                .map(|t| if Self::is_internal_tab(t) { t.zoom } else { 1.0 })
+                .unwrap_or(1.0);
 
             let loc = NSPoint {
                 x: page_left + page_x * z,
@@ -1711,8 +1731,8 @@ impl TabManager {
             let z = self
                 .tabs
                 .get(self.active)
-                .map(|t| t.zoom)
-                .unwrap_or(self.ui_zoom);
+                .map(|t| if Self::is_internal_tab(t) { t.zoom } else { 1.0 })
+                .unwrap_or(1.0);
 
             let loc = NSPoint {
                 x: page_left + page_x * z,
@@ -1807,7 +1827,7 @@ impl TabManager {
         let _ = self.inspector.zoom(z);
         for tab in &mut self.tabs {
             tab.zoom = z;
-            let _ = tab.webview.zoom(z);
+            Self::apply_tab_zoom(tab, z);
         }
         let pct = (z * 100.0).round() as u32;
         self.toast_active(&format!("App Zoom: {pct}%"), false);
