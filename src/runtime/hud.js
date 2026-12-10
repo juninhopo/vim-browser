@@ -59,10 +59,10 @@
           color: #111827;
           border: 1px solid #a16207;
           border-radius: 3px;
-          padding: 1px 5px;
-          font-size: 11px;
-          font-weight: 700;
-          line-height: 1.25;
+          padding: 2px 6px;
+          font-size: var(--hint-font-size, 12px);
+          font-weight: 800;
+          line-height: 1.2;
           letter-spacing: 0.03em;
           box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
           pointer-events: none;
@@ -1743,6 +1743,11 @@
     if (state.theme && hud.rootEl) {
       hud.rootEl.dataset.theme = state.theme;
     }
+    if (hud.rootEl) {
+      const z = state.pageZoom || 1.0;
+      const hintPx = Math.round(12 * Math.max(0.95, Math.min(1.45, z)));
+      hud.rootEl.style.setProperty("--hint-font-size", `${hintPx}px`);
+    }
     renderHud();
     renderTabs();
   }
@@ -1869,6 +1874,69 @@
   let autoBlurWindowStart = 0;
   let autoBlurCount = 0;
 
+  window.__VIM_DROP_FILES__ = (items, x, y) => {
+    try {
+      if (!Array.isArray(items) || items.length === 0) return;
+      const dt = new DataTransfer();
+      for (const it of items) {
+        const bin = atob(it.b64 || "");
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        dt.items.add(new File([bytes], it.name || "file", { type: it.mime || "application/octet-stream" }));
+      }
+      const cx = Math.max(0, Math.min(window.innerWidth - 1, Number(x) || 0));
+      const cy = Math.max(0, Math.min(window.innerHeight - 1, Number(y) || 0));
+      const target = document.elementFromPoint(cx, cy) || document.activeElement || document.body;
+      if (!target) return;
+
+      // 1. Prefer the nearest <input type="file"> inside the dropped panel/composer (e.g. Slack
+      //    thread composer vs main channel composer, GitHub comment box, ChatGPT, Claude, WhatsApp).
+      //    Walking up from `target` guarantees dropping on a thread attaches to THAT thread!
+      let fileInput = target.tagName === "INPUT" && target.type === "file" ? target : null;
+      let cur = target;
+      for (let depth = 0; !fileInput && cur && cur !== document.body && cur !== document.documentElement && depth < 16; depth++) {
+        if (cur.querySelector) {
+          fileInput = cur.querySelector('input[type="file"]:not([disabled])');
+        }
+        cur = cur.parentElement;
+      }
+      if (fileInput) {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+        const label = items.length === 1 ? items[0].name : `${items.length} files`;
+        showToast(`Attached ${label}`);
+        return;
+      }
+
+      // 2. Otherwise dispatch standard HTML5 DragEvents (for custom drop zones without <input type="file">).
+      const makeDragEv = (name) =>
+        new DragEvent(name, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          clientX: cx,
+          clientY: cy,
+          dataTransfer: dt,
+        });
+      target.dispatchEvent(makeDragEv("dragenter"));
+      target.dispatchEvent(makeDragEv("dragover"));
+      setTimeout(() => {
+        try {
+          const dropTarget = document.elementFromPoint(cx, cy) || target;
+          dropTarget.dispatchEvent(makeDragEv("dragover"));
+          dropTarget.dispatchEvent(makeDragEv("drop"));
+          const label = items.length === 1 ? items[0].name : `${items.length} files`;
+          showToast(`Dropped ${label}`);
+        } catch (err) {
+          showToast(`File drop failed: ${err && err.message ? err.message : err}`, 2600, true);
+        }
+      }, 60);
+    } catch (err) {
+      showToast(`File drop failed: ${err && err.message ? err.message : err}`, 2600, true);
+    }
+  };
+
   window.__VIM_SET_ZOOM__ = (z) => {
     const val = typeof z === "number" && Number.isFinite(z) && z > 0.2 ? z : 1.0;
     state.pageZoom = val;
@@ -1877,6 +1945,10 @@
     }
     if (hud && hud.host) {
       hud.host.style.zoom = Math.abs(val - 1.0) < 0.001 ? "" : String(1 / val);
+    }
+    if (hud && hud.rootEl) {
+      const hintPx = Math.round(12 * Math.max(0.95, Math.min(1.45, val)));
+      hud.rootEl.style.setProperty("--hint-font-size", `${hintPx}px`);
     }
   };
 

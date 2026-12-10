@@ -135,6 +135,8 @@ pub enum IpcMessage {
     AddBackupPath { path: String },
     RemoveBackupPath { path: String },
     RunBackupNow,
+    PickBackupFolder,
+    RestoreFromFolder,
     UpdateMeta { title: String, url: String },
     NewTab {
         url: Option<String>,

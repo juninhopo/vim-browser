@@ -168,31 +168,105 @@ fn default_store_path() -> PathBuf {
         .join("data.json")
 }
 
+fn atomic_write(dest: &Path, content: &[u8]) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+    }
+    let tmp = dest.with_extension(format!("sync.{}.tmp", std::process::id()));
+    fs::write(&tmp, content).map_err(|e| format!("write failed: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename failed: {err}"));
+    }
+    Ok(())
+}
+
+fn file_mtime_secs(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone)]
+pub struct RestoreSummary {
+    pub data_restored: bool,
+    pub bookmarks_count: usize,
+    pub quickmarks_count: usize,
+    pub tabs_count: usize,
+    pub otp_file: Option<PathBuf>,
+    pub passwords_file: Option<PathBuf>,
+}
+
 impl Store {
     pub fn load() -> Self {
         let path = default_store_path();
-        let data = fs::read_to_string(&path)
+        let mut data = fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str::<StoreData>(&s).ok())
             .unwrap_or_default();
-        Self {
+
+        // Auto-pull newer synced state from configured Drive/cloud/local sync folders on startup
+        // (enables seamless 2-Mac sync when both point to the same Google Drive / iCloud / Dropbox folder).
+        let local_mtime = file_mtime_secs(&path);
+        let local_paths = data.config.backup_paths.clone();
+        let mut best_mtime = local_mtime;
+        let mut newer_data: Option<StoreData> = None;
+        for raw in &local_paths {
+            if !is_backup_path_available(raw) {
+                continue;
+            }
+            let candidate = expand_user_path(raw).join("vim-browser-data.json");
+            let mtime = file_mtime_secs(&candidate);
+            if mtime > best_mtime.saturating_add(2) {
+                if let Ok(raw_json) = fs::read_to_string(&candidate) {
+                    if let Ok(parsed) = serde_json::from_str::<StoreData>(&raw_json) {
+                        best_mtime = mtime;
+                        newer_data = Some(parsed);
+                    }
+                }
+            }
+        }
+        let pulled_newer = newer_data.is_some();
+        if let Some(mut synced) = newer_data {
+            // Preserve the union of backup_paths so neither machine loses its local folder paths.
+            for p in local_paths {
+                if !synced.config.backup_paths.iter().any(|x| x == &p) {
+                    synced.config.backup_paths.push(p);
+                }
+            }
+            data = synced;
+        }
+
+        let store = Self {
             path,
             data,
             undo_stack: Vec::new(),
+        };
+        if pulled_newer {
+            store.save_local_only();
+        }
+        store
+    }
+
+    fn save_local_only(&self) {
+        if let Ok(json) = serde_json::to_string_pretty(&self.data) {
+            let _ = atomic_write(&self.path, json.as_bytes());
         }
     }
 
     pub fn save(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         if let Ok(json) = serde_json::to_string_pretty(&self.data) {
-            let tmp = self
-                .path
-                .with_extension(format!("json.{}.tmp", std::process::id()));
-            if fs::write(&tmp, json).is_ok() {
-                if fs::rename(&tmp, &self.path).is_err() {
-                    let _ = fs::remove_file(&tmp);
+            let bytes = json.as_bytes();
+            let _ = atomic_write(&self.path, bytes);
+            // Automatically mirror browser config, bookmarks, quickmarks, session & history
+            // atomically to every currently available Sync/Backup folder.
+            for p in &self.data.config.backup_paths {
+                if is_backup_path_available(p) {
+                    let dest = expand_user_path(p).join("vim-browser-data.json");
+                    let _ = atomic_write(&dest, bytes);
                 }
             }
         }
@@ -503,18 +577,77 @@ impl Store {
         fs::create_dir_all(&dir).map_err(|e| format!("mkdir failed ({raw_path}): {e}"))?;
 
         if let Ok(json) = serde_json::to_string_pretty(&self.data) {
-            fs::write(dir.join("vim-browser-data.json"), json)
+            atomic_write(&dir.join("vim-browser-data.json"), json.as_bytes())
                 .map_err(|e| format!("write data failed: {e}"))?;
         }
         if !otp_lines.trim().is_empty() {
-            fs::write(dir.join("vim-browser-otp-backup.txt"), otp_lines)
+            atomic_write(&dir.join("vim-browser-otp-backup.txt"), otp_lines.as_bytes())
                 .map_err(|e| format!("write otp failed: {e}"))?;
         }
         if !pw_csv.trim().is_empty() {
-            fs::write(dir.join("vim-browser-passwords-backup.csv"), pw_csv)
+            atomic_write(&dir.join("vim-browser-passwords-backup.csv"), pw_csv.as_bytes())
                 .map_err(|e| format!("write passwords failed: {e}"))?;
         }
         Ok(dir.display().to_string())
+    }
+
+    /// Restores browser config, bookmarks, quickmarks, history, and session from a Sync/Backup folder,
+    /// links that folder into `backup_paths`, and returns paths to optional OTP/Password backup files.
+    pub fn restore_from_folder(&mut self, raw_path: &str) -> Result<RestoreSummary, String> {
+        let clean = raw_path.trim().trim_end_matches('/').to_string();
+        if clean.is_empty() {
+            return Err("empty folder path".to_string());
+        }
+        let dir = expand_user_path(&clean);
+        if !dir.is_dir() {
+            return Err(format!("folder not found: {clean}"));
+        }
+
+        let data_file = dir.join("vim-browser-data.json");
+        let otp_file = dir.join("vim-browser-otp-backup.txt");
+        let pw_file = dir.join("vim-browser-passwords-backup.csv");
+
+        let has_data = data_file.is_file();
+        let has_otp = otp_file.is_file();
+        let has_pw = pw_file.is_file();
+
+        if !has_data && !has_otp && !has_pw {
+            return Err(format!(
+                "no VimBrowser backup files found in {clean} (expected vim-browser-data.json)"
+            ));
+        }
+
+        let mut data_restored = false;
+        if has_data {
+            let raw = fs::read_to_string(&data_file)
+                .map_err(|e| format!("failed to read vim-browser-data.json: {e}"))?;
+            let mut restored: StoreData = serde_json::from_str(&raw)
+                .map_err(|e| format!("invalid vim-browser-data.json: {e}"))?;
+            // Keep any existing backup_paths + ensure this restored folder is linked for auto-sync.
+            for p in &self.data.config.backup_paths {
+                if !restored.config.backup_paths.iter().any(|x| x == p) {
+                    restored.config.backup_paths.push(p.clone());
+                }
+            }
+            if !restored.config.backup_paths.iter().any(|x| x == &clean) {
+                restored.config.backup_paths.push(clean.clone());
+            }
+            self.data = restored;
+            self.save_local_only();
+            data_restored = true;
+        } else if !self.data.config.backup_paths.iter().any(|x| x == &clean) {
+            self.data.config.backup_paths.push(clean.clone());
+            self.save_local_only();
+        }
+
+        Ok(RestoreSummary {
+            data_restored,
+            bookmarks_count: self.data.bookmarks.len(),
+            quickmarks_count: self.data.quickmarks.len(),
+            tabs_count: self.data.session.tabs.len(),
+            otp_file: if has_otp { Some(otp_file) } else { None },
+            passwords_file: if has_pw { Some(pw_file) } else { None },
+        })
     }
 
     /// Runs backup across all currently available configured paths.
@@ -804,5 +937,42 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(count, 2);
         assert_eq!(store.data.bookmarks[1].folder, "Bookmarks Bar/Work");
+    }
+
+    #[test]
+    fn atomic_backup_and_restore_roundtrip() {
+        let sync_dir = std::env::temp_dir().join(format!("vim-browser-sync-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sync_dir);
+        std::fs::create_dir_all(&sync_dir).unwrap();
+        let sync_str = sync_dir.display().to_string();
+
+        let mut src = Store {
+            path: sync_dir.join("local-src.json"),
+            data: StoreData::default(),
+            undo_stack: Vec::new(),
+        };
+        src.data.config.theme = "nord".to_string();
+        src.data.config.ui_zoom = 1.2;
+        src.add_bookmark("https://vimbrowser.com", "VimBrowser", "tools");
+        src.set_quickmark("v", "https://vimbrowser.com", "VimBrowser");
+        src.write_backup_to_path(&sync_str, "otpauth://totp/Test:a@b.com?secret=JBSWY3DPEHPK3PXP", "name,url,username,password\nSite,https://example.com,me,secret")
+            .unwrap();
+
+        let mut dst = Store {
+            path: sync_dir.join("local-dst.json"),
+            data: StoreData::default(),
+            undo_stack: Vec::new(),
+        };
+        let summary = dst.restore_from_folder(&sync_str).unwrap();
+        assert!(summary.data_restored);
+        assert_eq!(summary.bookmarks_count, 1);
+        assert_eq!(summary.quickmarks_count, 1);
+        assert!(summary.otp_file.is_some());
+        assert!(summary.passwords_file.is_some());
+        assert_eq!(dst.data.config.theme, "nord");
+        assert!((dst.data.config.ui_zoom - 1.2).abs() < 0.01);
+        assert!(dst.data.config.backup_paths.iter().any(|p| p == &sync_str));
+
+        let _ = std::fs::remove_dir_all(&sync_dir);
     }
 }

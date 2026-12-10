@@ -76,6 +76,12 @@ fn enable_webview_fullscreen(webview: &WebView) {
         if config.is_null() {
             return;
         }
+        let responds_media: bool =
+            msg_send![config, respondsToSelector: sel!(setMediaTypesRequiringUserActionForPlayback:)];
+        if responds_media {
+            // WKAudiovisualMediaTypeNone = 0 (prevents WebRTC/Meet incoming audio from stalling)
+            let _: () = msg_send![config, setMediaTypesRequiringUserActionForPlayback: 0usize];
+        }
         let prefs: *mut AnyObject = msg_send![config, preferences];
         if prefs.is_null() {
             return;
@@ -313,6 +319,69 @@ fn enable_js_dialogs(webview: &WebView) {
 
 #[cfg(not(target_os = "macos"))]
 fn enable_js_dialogs(_webview: &WebView) {}
+
+fn percent_decode_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+}
+
+/// Loads an `http(s)://` URL normally or a local `file://` path via WKWebView's native
+/// `loadFileURL:allowingReadAccessToURL:` (granting read access to its parent directory so
+/// local PDFs, images, and HTML files render natively even when opened from an `https://` tab).
+pub fn load_url_or_file(webview: &WebView, target: &str) -> wry::Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Some(raw_path) = target.strip_prefix("file://") {
+        let decoded = percent_decode_path(raw_path);
+        let file_path = std::path::Path::new(&decoded);
+        if file_path.is_file() {
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use wry::WebViewExtMacOS;
+
+            let dir_path = file_path
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "/".to_string());
+            let wk = webview.webview();
+            unsafe {
+                let make_ns = |s: &str| -> *mut AnyObject {
+                    let c = std::ffi::CString::new(s).unwrap_or_default();
+                    msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+                };
+                let ns_file = make_ns(&decoded);
+                let ns_dir = make_ns(&dir_path);
+                let file_url: *mut AnyObject =
+                    msg_send![class!(NSURL), fileURLWithPath: ns_file];
+                let dir_url: *mut AnyObject =
+                    msg_send![class!(NSURL), fileURLWithPath: ns_dir, isDirectory: true];
+                if !file_url.is_null() && !dir_url.is_null() {
+                    let _: *mut AnyObject = msg_send![
+                        &*wk,
+                        loadFileURL: file_url,
+                        allowingReadAccessToURL: dir_url
+                    ];
+                    return Ok(());
+                }
+            }
+        }
+    }
+    webview.load_url(target)
+}
 
 #[cfg(target_os = "macos")]
 fn teardown_webview(webview: &WebView) {
@@ -704,6 +773,8 @@ impl TabManager {
         let dl_done_proxy = proxy.clone();
         let load_proxy = proxy.clone();
         let nav_proxy = proxy.clone();
+        let drop_proxy = proxy.clone();
+        let dragging_files = std::rc::Rc::new(std::cell::Cell::new(false));
         let tab_token = self.session_token.clone();
         let runtime_js = RUNTIME_JS.replace(IPC_TOKEN_PLACEHOLDER, &self.session_token);
 
@@ -834,6 +905,34 @@ impl TabManager {
                     success,
                 });
             })
+            .with_drag_drop_handler(move |ev| {
+                match ev {
+                    wry::DragDropEvent::Enter { paths, .. } => {
+                        let has_files = !paths.is_empty();
+                        dragging_files.set(has_files);
+                        has_files
+                    }
+                    wry::DragDropEvent::Over { .. } => dragging_files.get(),
+                    wry::DragDropEvent::Leave => {
+                        dragging_files.set(false);
+                        false
+                    }
+                    wry::DragDropEvent::Drop { paths, position } => {
+                        dragging_files.set(false);
+                        if !paths.is_empty() {
+                            let _ = drop_proxy.send_event(UserEvent::FilesDropped {
+                                tab_id: id,
+                                paths,
+                                position,
+                            });
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            })
             .with_ipc_handler(move |req| {
                 let body = req.body();
                 match parse_ipc(body, &tab_token) {
@@ -850,6 +949,11 @@ impl TabManager {
         enable_webview_fullscreen(&webview);
         enable_js_dialogs(&webview);
         crate::adblock::sync_webview_adblock(&webview, self.adblock_enabled);
+        if let Some(raw_p) = target.strip_prefix("file://") {
+            if std::path::Path::new(&percent_decode_path(raw_p)).is_file() {
+                let _ = load_url_or_file(&webview, &target);
+            }
+        }
 
         if activate {
             if let Some(prev) = self.tabs.get(self.active) {
@@ -1257,6 +1361,10 @@ impl TabManager {
         }
         self.broadcast_tabs();
         self.sync_inspector_focus();
+    }
+
+    pub fn is_sidebar_visible(&self) -> bool {
+        self.sidebar_visible
     }
 
     pub fn toggle_sidebar(&mut self, window: &Window) {
@@ -2297,6 +2405,87 @@ impl TabManager {
         Ok(())
     }
 
+    pub fn dispatch_dropped_files(
+        &self,
+        tab_id: usize,
+        paths: &[std::path::PathBuf],
+        position: (i32, i32),
+    ) {
+        use base64::Engine;
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        const MAX_FILE_BYTES: u64 = 30 * 1024 * 1024;
+        let mut payload = Vec::new();
+        for p in paths {
+            let Ok(meta) = std::fs::metadata(p) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(p) else {
+                continue;
+            };
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "pdf" => "application/pdf",
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                "svg" => "image/svg+xml",
+                "txt" | "log" => "text/plain",
+                "md" => "text/markdown",
+                "csv" => "text/csv",
+                "json" => "application/json",
+                "html" | "htm" => "text/html",
+                "xml" => "application/xml",
+                "zip" => "application/zip",
+                "mp4" => "video/mp4",
+                "mov" => "video/quicktime",
+                "mp3" => "audio/mpeg",
+                "wav" => "audio/wav",
+                "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                _ => "application/octet-stream",
+            };
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            payload.push(serde_json::json!({
+                "name": name,
+                "mime": mime,
+                "b64": b64,
+            }));
+        }
+        if payload.is_empty() {
+            return;
+        }
+        if let Ok(json) = serde_json::to_string(&payload) {
+            // wry reports DragDropEvent position in NSWindow coordinates (including sidebar width
+            // on the left and statusbar height at the bottom). Convert to WebView-local CSS pixels.
+            let page_left = if self.sidebar_visible {
+                self.sidebar_width.round() as i32
+            } else {
+                FRAME_INSET_LOGICAL.round() as i32
+            };
+            let local_x = (position.0 - page_left).max(0);
+            let local_y = (position.1 - FRAME_INSET_LOGICAL.round() as i32).max(0);
+            let script = format!(
+                "window.__VIM_DROP_FILES__ && window.__VIM_DROP_FILES__({json}, {local_x}, {local_y});"
+            );
+            let _ = tab.webview.evaluate_script(&script);
+        }
+    }
+
     pub fn push_settings_if_open(&self, store: &Store, notice: Option<&str>, is_err: bool) {
         let Some(tab) = self.tabs.iter().find(|t| t.is_settings) else {
             return;
@@ -2308,6 +2497,7 @@ impl TabManager {
             "bookmarks_count": store.data.bookmarks.len(),
             "quickmarks_count": store.data.quickmarks.len(),
             "history_count": store.data.history.len(),
+            "backup_paths": store.backup_paths_status(),
         });
         if let (Ok(p_json), Ok(n_json)) = (
             serde_json::to_string(&payload),
@@ -2822,7 +3012,7 @@ impl TabManager {
             return Err("tab not found".to_string());
         };
         let id = tab.id;
-        tab.webview.load_url(url).map_err(|e| e.to_string())?;
+        load_url_or_file(&tab.webview, url).map_err(|e| e.to_string())?;
         Ok(id)
     }
 

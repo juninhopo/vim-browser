@@ -174,7 +174,9 @@
   }
 
   function pollAudioState() {
-    const media = queryAllDeep("video, audio");
+    // Use fast direct tag query (O(1) in WebKit's tag cache) instead of full-DOM `*` shadow walk
+    // so heavy real-time WebRTC apps (Google Meet, Zoom, Discord) never get main-thread jank.
+    const media = document.querySelectorAll("video, audio");
     let playing = false;
     let allMuted = true;
     let hasMedia = false;
@@ -206,7 +208,15 @@
     pollAudioState();
   };
 
+  let audioPollDebounce = null;
+  const scheduleAudioPoll = () => {
+    if (audioPollDebounce) return;
+    audioPollDebounce = setTimeout(() => {
+      audioPollDebounce = null;
+      pollAudioState();
+    }, 250);
+  };
   for (const evName of ["play", "pause", "ended", "volumechange"]) {
-    document.addEventListener(evName, () => pollAudioState(), true);
+    document.addEventListener(evName, scheduleAudioPoll, true);
   }
-  setInterval(pollAudioState, 1200);
+  setInterval(pollAudioState, 2500);

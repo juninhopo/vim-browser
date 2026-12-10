@@ -613,6 +613,13 @@ pub enum UserEvent {
     OpLoginCreated(Result<onepassword::OpCredentials, String>),
     OpEditLoaded(Result<onepassword::OpEditItem, String>),
     OpLoginUpdated(Result<onepassword::OpCredentials, String>),
+    BackupFolderPicked(Option<String>),
+    RestoreFolderPicked(Option<String>),
+    FilesDropped {
+        tab_id: usize,
+        paths: Vec<std::path::PathBuf>,
+        position: (i32, i32),
+    },
     CheckExternalDrives,
     AdoptPopupTab,
     AgentRequest {
@@ -665,6 +672,29 @@ fn main() -> wry::Result<()> {
         start_url,
         LOG_PATH
     ));
+
+    #[cfg(target_os = "macos")]
+    {
+        // Prevent macOS App Nap from throttling WebKit audio, WebRTC video encoding, and
+        // screen sharing when VimBrowser is in the background (e.g. Google Meet while coding).
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        unsafe {
+            let proc_info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            if !proc_info.is_null() {
+                let reason_c = std::ffi::CString::new("VimBrowser real-time media and WebRTC").unwrap();
+                let reason: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: reason_c.as_ptr()];
+                // NSActivityUserInitiatedAllowingIdleSystemSleep (0x00FFFFFF) | NSActivityLatencyCritical (0xFF00000000)
+                let opts: u64 = 0x00FF_FFFF | 0xFF00_0000_00;
+                let activity: *mut AnyObject =
+                    msg_send![proc_info, beginActivityWithOptions: opts, reason: reason];
+                if !activity.is_null() {
+                    let _: *mut AnyObject = msg_send![activity, retain];
+                }
+            }
+        }
+    }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     set_dock_icon(APP_ICON_PNG);
@@ -1185,6 +1215,111 @@ fn main() -> wry::Result<()> {
                     tab_manager.toast_active(&format!("1Password update error: {err}"), true);
                 }
             },
+            Event::UserEvent(UserEvent::BackupFolderPicked(Some(raw_path))) => {
+                let path = raw_path.trim().trim_end_matches('/').to_string();
+                if !path.is_empty() {
+                    let added = store.add_backup_path(&path);
+                    let otp_lines = otp_vault
+                        .accounts
+                        .iter()
+                        .map(|a| a.to_otpauth_uri())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let pw_csv = if pw_vault.entries.is_empty() {
+                        String::new()
+                    } else {
+                        pw_vault.to_csv()
+                    };
+                    mounted_backup_paths.insert(path.clone());
+                    let msg = match store.write_backup_to_path(&path, &otp_lines, &pw_csv) {
+                        Ok(dest) => {
+                            if added {
+                                format!("Sync folder added & synced everything to {dest}")
+                            } else {
+                                format!("Synced everything to {dest}")
+                            }
+                        }
+                        Err(e) => format!("Sync error: {e}"),
+                    };
+                    let statuses = store.backup_paths_status();
+                    tab_manager.push_settings_if_open(&store, Some(&msg), false);
+                    tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                    tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
+                }
+            }
+            Event::UserEvent(UserEvent::BackupFolderPicked(None)) => {}
+            Event::UserEvent(UserEvent::RestoreFolderPicked(Some(raw_path))) => {
+                let path = raw_path.trim().trim_end_matches('/').to_string();
+                if !path.is_empty() {
+                    match store.restore_from_folder(&path) {
+                        Ok(summary) => {
+                            let mut parts: Vec<String> = Vec::new();
+                            if summary.data_restored {
+                                parts.push(format!(
+                                    "configs, {} bookmarks, {} quickmarks, {} tabs",
+                                    summary.bookmarks_count,
+                                    summary.quickmarks_count,
+                                    summary.tabs_count
+                                ));
+                                tab_manager.set_theme(&window, &store.data.config.theme);
+                                tab_manager.set_adblock(store.data.config.adblock_enabled);
+                                if tab_manager.is_sidebar_visible()
+                                    != store.data.config.sidebar_visible
+                                {
+                                    tab_manager.toggle_sidebar(&window);
+                                }
+                            }
+                            if let Some(ref otp_path) = summary.otp_file {
+                                if let Ok(n) = otp_vault
+                                    .import_text_or_file(&otp_path.display().to_string())
+                                {
+                                    parts.push(format!("{n} OTP accounts"));
+                                }
+                            }
+                            if let Some(ref pw_path) = summary.passwords_file {
+                                if let Ok(n) =
+                                    pw_vault.import_csv_or_file(&pw_path.display().to_string())
+                                {
+                                    parts.push(format!("{n} passwords"));
+                                }
+                            }
+                            mounted_backup_paths.insert(path.clone());
+                            let msg = format!(
+                                "Restored from {path}: {} (folder linked for auto-sync!)",
+                                if parts.is_empty() {
+                                    "all up to date".to_string()
+                                } else {
+                                    parts.join(" · ")
+                                }
+                            );
+                            let statuses = store.backup_paths_status();
+                            tab_manager.push_settings_if_open(&store, Some(&msg), false);
+                            tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
+                            tab_manager.push_passwords_if_open(
+                                &pw_vault,
+                                &statuses,
+                                Some(&msg),
+                                false,
+                            );
+                        }
+                        Err(err) => {
+                            tab_manager.push_settings_if_open(&store, Some(&err), true);
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::RestoreFolderPicked(None)) => {}
+            Event::UserEvent(UserEvent::FilesDropped {
+                tab_id,
+                paths,
+                position,
+            }) => {
+                log_line(&format!(
+                    "files_dropped tab={tab_id} count={} pos={position:?}",
+                    paths.len()
+                ));
+                tab_manager.dispatch_dropped_files(tab_id, &paths, position);
+            }
             Event::UserEvent(UserEvent::CheckExternalDrives) => {
                 let statuses = store.backup_paths_status();
                 let otp_lines = otp_vault
@@ -1274,7 +1409,7 @@ fn main() -> wry::Result<()> {
                     } else {
                         tab_manager.set_tab_loading(&window, tab_id, true, target.clone());
                         if let Some(wv) = tab_manager.active_webview() {
-                            if let Err(err) = wv.load_url(&target) {
+                            if let Err(err) = tabs::load_url_or_file(wv, &target) {
                                 eprintln!("failed to navigate to {target}: {err}");
                                 tab_manager.set_tab_loading(&window, tab_id, false, String::new());
                             }
@@ -1940,10 +2075,16 @@ fn main() -> wry::Result<()> {
                             format!("Added {path} (disconnected — will auto-backup when mounted)")
                         };
                         let statuses = store.backup_paths_status();
+                        tab_manager.push_settings_if_open(&store, Some(&msg), false);
                         tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
                         tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
                     } else {
                         let statuses = store.backup_paths_status();
+                        tab_manager.push_settings_if_open(
+                            &store,
+                            Some("Path already added or empty"),
+                            true,
+                        );
                         tab_manager.push_otp_if_open(
                             &otp_vault,
                             &statuses,
@@ -1962,14 +2103,56 @@ fn main() -> wry::Result<()> {
                     store.remove_backup_path(&path);
                     mounted_backup_paths.remove(&path);
                     let statuses = store.backup_paths_status();
-                    let msg = format!("Removed backup path: {path}");
+                    let msg = format!("Removed sync/backup folder: {path}");
+                    tab_manager.push_settings_if_open(&store, Some(&msg), false);
                     tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), false);
                     tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), false);
+                }
+                IpcMessage::PickBackupFolder => {
+                    let pick_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let out = std::process::Command::new("osascript")
+                            .args([
+                                "-e",
+                                "POSIX path of (choose folder with prompt \"Select Sync & Backup Folder for VimBrowser (Google Drive, iCloud, Dropbox, or External HD)\")",
+                            ])
+                            .output();
+                        let picked = out.ok().and_then(|o| {
+                            if o.status.success() {
+                                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                                if s.is_empty() { None } else { Some(s) }
+                            } else {
+                                None
+                            }
+                        });
+                        let _ = pick_proxy.send_event(UserEvent::BackupFolderPicked(picked));
+                    });
+                }
+                IpcMessage::RestoreFromFolder => {
+                    let pick_proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        let out = std::process::Command::new("osascript")
+                            .args([
+                                "-e",
+                                "POSIX path of (choose folder with prompt \"Select VimBrowser Sync / Backup Folder to Restore\")",
+                            ])
+                            .output();
+                        let picked = out.ok().and_then(|o| {
+                            if o.status.success() {
+                                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                                if s.is_empty() { None } else { Some(s) }
+                            } else {
+                                None
+                            }
+                        });
+                        let _ = pick_proxy.send_event(UserEvent::RestoreFolderPicked(picked));
+                    });
                 }
                 IpcMessage::RunBackupNow => {
                     let statuses = store.backup_paths_status();
                     if store.data.config.backup_paths.is_empty() {
-                        let msg = "Add at least one backup path first (press P)";
+                        let msg = "Add at least one sync/backup folder first";
+                        tab_manager.push_settings_if_open(&store, Some(msg), true);
                         tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(msg), true);
                         tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(msg), true);
                     } else {
@@ -2001,6 +2184,7 @@ fn main() -> wry::Result<()> {
                             (format!("Backed up to all {ok} location(s)!"), false)
                         };
                         tab_manager.toast_active(&msg, is_err);
+                        tab_manager.push_settings_if_open(&store, Some(&msg), is_err);
                         tab_manager.push_otp_if_open(&otp_vault, &statuses, Some(&msg), is_err);
                         tab_manager.push_passwords_if_open(&pw_vault, &statuses, Some(&msg), is_err);
                     }

@@ -57,6 +57,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>VimBrowser uses your microphone for video calls (Google Meet, Slack, WhatsApp) and 100% offline local speech-to-text dictation.</string>
+  <key>NSAppSleepDisabled</key>
+  <true/>
   <key>NSCameraUsageDescription</key>
   <string>VimBrowser uses your camera for video calls (Google Meet, Zoom, Slack, WhatsApp).</string>
   <key>NSLocationWhenInUseUsageDescription</key>
@@ -77,13 +79,22 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>HTML document</string>
+      <string>Web &amp; Document Files</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.html</string>
         <string>public.xhtml</string>
+        <string>com.adobe.pdf</string>
+        <string>public.svg-image</string>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>public.webp</string>
+        <string>public.gif</string>
+        <string>public.plain-text</string>
+        <string>public.json</string>
+        <string>net.daringfireball.markdown</string>
       </array>
     </dict>
   </array>
